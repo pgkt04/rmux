@@ -297,10 +297,12 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
             }
             None => RunShellCommand::None,
         }
-    } else {
+    } else if args.count() != 0 {
         RunShellCommand::Commands(make_commands_prepare(
             server, command, item, 0, None, wait, true,
         ))
+    } else {
+        RunShellCommand::None
     };
 
     let pane_id = match target.wp.filter(|_| args.has(b't') != 0) {
@@ -354,6 +356,24 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delayed_commands_flag_without_command_waits_without_preparing() {
+        use super::super::break_pane::tests::{
+            command, create_session, create_window, item, source,
+        };
+
+        let mut server = Server::default();
+        let session = create_session(&mut server, b"run");
+        let (_, link, pane) = create_window(&mut server, session, 0);
+        let target = source(&server, link, pane);
+        let item = item(&mut server, target, target);
+        let command = command(
+            &crate::cmd::metadata::CMD_RUN_SHELL,
+            &[(b'C', None), (b'd', Some(b"1"))],
+        );
+        assert_eq!(execute(&mut server, &command, item), CmdReturn::Wait);
+    }
 
     #[test]
     fn delay_rejects_trailing_text_and_accepts_fractions() {
