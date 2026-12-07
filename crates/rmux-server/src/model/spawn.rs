@@ -482,7 +482,11 @@ pub fn spawn_window(server: &mut Server, sc: &mut SpawnContext) -> Result<Winlin
             message.extend_from_slice(format!(":{index} still active").as_bytes());
             return Err(ModelError::Message(message));
         }
-        let pane = w
+        super::window::window_unzoom(server, window, true)?;
+        let pane = server
+            .windows
+            .get(window)
+            .unwrap()
             .panes
             .first()
             .copied()
