@@ -129,8 +129,8 @@ fn update(server: &mut Server, mode: ModeId, m: &MouseInput) {
     if target(server, m) != Some(mode) {
         return;
     }
-    cancel(server, mode);
     let Some((x, y)) = position(server, mode, m, false) else {
+        cancel(server, mode);
         return;
     };
     let width = state::screen(server, mode).unwrap().grid.sx();
@@ -142,8 +142,13 @@ fn update(server: &mut Server, mode: ModeId, m: &MouseInput) {
         render::redraw_selection(server, mode, oldy);
     }
     let d = state::data(server, mode).unwrap();
-    if oldy != d.cy || oldx == d.cx {
-        let sy = state::screen(server, mode).unwrap().grid.sy();
+    let (cx, cy) = (d.cx, d.cy);
+    let sy = state::screen(server, mode).unwrap().grid.sy();
+    if oldy == cy && oldx != cx && (y == 0 || y == sy - 1) {
+        return;
+    }
+    cancel(server, mode);
+    if oldy != cy || oldx == cx {
         if y == 0 {
             arm(server, mode);
             motion::scroll_down(server, mode, 1);

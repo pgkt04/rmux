@@ -513,6 +513,50 @@ fn vi_mouse_edge_scroll_continues_at_both_edges_and_stops_on_release() {
     }
 }
 
+#[test]
+fn vi_mouse_edge_scroll_keeps_running_during_horizontal_drag_on_edge_row() {
+    let mut f = fixture(&["aaaa", "bbbb", "cccc", "dddd", "eeee"], 10, 3, 50, true);
+    let window = f.server.windows.get_mut(f.window).unwrap();
+    window.panes.push(f.mode.owner);
+    window.active = Some(f.mode.owner);
+    let mut client = crate::client::Client::new(None, (0, 0));
+    client.session = Some(f.session);
+    client.drag.flag = 1;
+    let client = f.server.clients.insert(client).unwrap();
+    let input = MouseInput {
+        valid: true,
+        session: Some(f.session),
+        window: Some(f.window),
+        pane: Some(f.mode.owner),
+        x: 0,
+        y: 0,
+        last_x: 0,
+        last_y: 1,
+        status_at: -1,
+        ..MouseInput::default()
+    };
+    mouse::start_drag(&mut f.server, Some(client), &input);
+    assert!(state::data(&f.server, f.mode).unwrap().dragtimer.is_some());
+    let event = crate::client::ResolvedMouseEvent {
+        event: rmux_util::key::MouseEvent {
+            x: 2,
+            y: 0,
+            ..Default::default()
+        },
+        target: crate::client::MouseTarget {
+            valid: true,
+            session: Some(f.session),
+            window: Some(f.window),
+            pane: Some(f.mode.owner),
+            status_at: -1,
+            ..Default::default()
+        },
+    };
+    mouse::drag_update(&mut f.server, f.mode, client, &event);
+    assert_eq!(f.cursor().0, 2);
+    assert!(state::data(&f.server, f.mode).unwrap().dragtimer.is_some());
+}
+
 /// regress/copy-mode-scroll-exit.sh: `send-keys -N200 -X scroll-down` with a
 /// selection scrolls the view by more rows than the screen has.
 #[test]
