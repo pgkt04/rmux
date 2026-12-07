@@ -319,3 +319,26 @@ fn deferred_does_not_participate_in_all_done_or_reply_count() {
     s.write_guard(ControlGuard::End, 0, 0, 0);
     assert_eq!(s.output, b"%end 0 0 0\ndeferred\n");
 }
+#[test]
+fn ignored_output_discards_pending_pane_blocks() {
+    let (mut s, h) = fixture();
+    s.write_output(
+        0,
+        h.pane,
+        PaneOffset { used: 0 },
+        PaneOffset { used: 2 },
+        100,
+    );
+    s.ignore_output = true;
+    s.write_output(
+        0,
+        h.pane,
+        PaneOffset { used: 2 },
+        PaneOffset { used: 5 },
+        100,
+    );
+    s.ignore_output = false;
+    s.service(&h);
+    assert!(s.all_done());
+    assert!(s.pending.is_empty());
+}

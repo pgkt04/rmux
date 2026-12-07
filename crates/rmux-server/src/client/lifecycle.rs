@@ -561,7 +561,10 @@ pub fn suspend(server: &mut Server, id: ClientId) {
     let Some(c) = server.clients.get(id) else {
         return;
     };
-    if c.session.is_none() || c.flags.intersects(ClientFlags::UNATTACHEDFLAGS) {
+    if c.session.is_none()
+        || c.flags
+            .intersects(ClientFlags::UNATTACHEDFLAGS | ClientFlags::CONTROL)
+    {
         return;
     }
     let opts = tty_options(server);
@@ -870,6 +873,25 @@ mod tests {
         assert_eq!(
             server.clients.get(id).unwrap().exit_msgtype,
             ProtocolMessageKind::Exit
+        );
+    }
+
+    #[test]
+    fn suspend_skips_control_clients() {
+        let mut server = Server::new();
+        let s = session(&mut server, b"main");
+        let id = client(&mut server);
+        let c = server.clients.get_mut(id).unwrap();
+        c.session = Some(s);
+        c.flags.insert(ClientFlags::CONTROL);
+        suspend(&mut server, id);
+        assert!(
+            !server
+                .clients
+                .get(id)
+                .unwrap()
+                .flags
+                .intersects(ClientFlags::SUSPENDED)
         );
     }
 
