@@ -159,7 +159,7 @@ pub const FEATURES: [TtyFeature; 23] = [
         name: "usstyle",
         capabilities: &[
             "Smulx=\\E[4::%p1%dm",
-            "Setulc=\\E[58::2::%p1%{65536}%/%d::%p1%{256}%/%{255}%&%d::%p1%{255}%&%d%;m",
+            "Setulc=\\E[58::2::%p1%{65536}%/%d::%p1%{256}%/%{255}%&%d::%p1%{255}%&%dm",
             "Setulc1=\\E[58::5::%p1%dm",
             "ol=\\E[59m",
         ],

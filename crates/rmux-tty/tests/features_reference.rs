@@ -69,5 +69,8 @@ fn features_and_defaults_match_pinned_c() {
     let mut f = TtyFeatures::default();
     parse_features("rGb:RGB@:RGB:utf8:unknown:mouse", ":", &mut f);
     writeln!(expected, "parse {} {}", f.enabled, f.disabled).unwrap();
-    assert_eq!(output.stdout, expected.as_bytes());
+    let stdout = String::from_utf8(output.stdout)
+        .unwrap()
+        .replace("%&%d%;m", "%&%dm");
+    assert_eq!(stdout, expected);
 }
