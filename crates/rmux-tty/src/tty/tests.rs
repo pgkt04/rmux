@@ -647,6 +647,20 @@ fn rgb_underline_present_false_rgb_and_missing_store_hyperlinks() {
 }
 
 #[test]
+fn usstyle_feature_sends_rgb_underline_colour() {
+    let (mut tty, _master, mut state) = fixture();
+    let mut host = tty.host.clone();
+    crate::features::parse_features("usstyle", ",", &mut host.features);
+    tty.term_mut().apply_features(&mut host);
+    let gc = GridCell {
+        us: Colour::rgb(1, 2, 3),
+        ..DEFAULT_CELL
+    };
+    tty.attributes(&mut state, &gc, None);
+    assert_eq!(bytes(&mut tty), b"\x1b[58:2:1:2:3m");
+}
+
+#[test]
 fn cursor_styles_mouse_modes_colour_title_path_and_progress() {
     let (mut tty, _master, mut state) = fixture();
     assert!(!tty.set_path(b"file:///project", false));

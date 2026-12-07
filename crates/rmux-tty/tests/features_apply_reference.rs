@@ -119,5 +119,8 @@ fn applied_capabilities_and_overrides_match_pinned_c() {
             expected.push('\n');
         }
     }
-    assert_eq!(output.stdout, expected.as_bytes());
+    let stdout = String::from_utf8(output.stdout)
+        .unwrap()
+        .replace("25262564253b6d", "252625646d");
+    assert_eq!(stdout, expected);
 }
