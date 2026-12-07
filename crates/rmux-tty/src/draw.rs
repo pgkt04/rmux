@@ -307,14 +307,24 @@ fn clamp_area(ctx: &TtyCtx<'_>, px: u32, py: u32, nx: u32, ny: u32) -> Option<Cl
         ctx.wsx,
         false,
     );
-    let (_skip_y, y, height) = clamp_axis(
-        position(ctx.ryoff, py, 0),
-        position(ctx.yoff, py, 0),
-        ny,
-        ctx.woy,
-        ctx.wsy,
-        false,
-    );
+    let raw_y = position(ctx.ryoff, py, 0);
+    let bottom = ctx.woy.wrapping_add(ctx.wsy);
+    let status = ctx.yoff.wrapping_sub(ctx.ryoff) as u32;
+    let (_skip_y, y, height) = if raw_y >= ctx.woy && raw_y.wrapping_add(ny) <= bottom {
+        (0, position(ctx.yoff, py, ctx.woy), ny)
+    } else if raw_y < ctx.woy && raw_y.wrapping_add(ny) > bottom {
+        (ctx.woy - raw_y, status, ctx.wsy)
+    } else if raw_y < ctx.woy {
+        let skip = ctx.woy - raw_y;
+        (skip, status, ny.wrapping_sub(skip))
+    } else {
+        (
+            0,
+            position(ctx.yoff, py, ctx.woy),
+            bottom.wrapping_sub(raw_y),
+        )
+    };
+    assert!(height <= ny, "clamp result {height} exceeds input {ny}");
     Some(ClampedArea {
         #[cfg(feature = "sixel")]
         skip_x: _skip_x,
