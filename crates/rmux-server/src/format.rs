@@ -198,6 +198,12 @@ impl FormatTree {
             entries: BTreeMap::new(),
         };
         if let Some(item) = item {
+            if runtime
+                .owner_client(item)
+                .is_some_and(|c| runtime.client_read_only(c))
+            {
+                tree.flags.insert(FormatFlags::NOJOBS);
+            }
             tree.context.mouse = runtime.mouse(item);
             for (key, value) in runtime.queue_formats(item) {
                 tree.add(&key, value);

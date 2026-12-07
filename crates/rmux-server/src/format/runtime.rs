@@ -141,6 +141,9 @@ pub trait FormatRuntime {
     fn owner_client(&self, _: QueueItemId) -> Option<ClientId> {
         None
     }
+    fn client_read_only(&self, _: ClientId) -> bool {
+        false
+    }
     fn retain_client(&mut self, _: ClientId) {}
     fn release_client(&mut self, _: ClientId) {}
     fn now(&self) -> Timestamp {
@@ -347,6 +350,11 @@ impl FormatRuntime for Server {
     }
     fn owner_client(&self, item: QueueItemId) -> Option<ClientId> {
         self.queue.items.get(item)?.client
+    }
+    fn client_read_only(&self, client: ClientId) -> bool {
+        self.clients
+            .get(client)
+            .is_some_and(|c| c.flags.contains(crate::client::ClientFlags::READONLY))
     }
     fn job(
         &mut self,
@@ -601,6 +609,11 @@ impl<E: FormatExternal> FormatRuntime for ServerFormatRuntime<'_, E> {
     }
     fn owner_client(&self, item: QueueItemId) -> Option<ClientId> {
         self.external.owner_client(item)
+    }
+    fn client_read_only(&self, client: ClientId) -> bool {
+        self.external
+            .client_facts(client)
+            .is_some_and(|f| f.flags.contains(crate::client::ClientFlags::READONLY))
     }
     fn retain_client(&mut self, c: ClientId) {
         self.external.retain_client(c);

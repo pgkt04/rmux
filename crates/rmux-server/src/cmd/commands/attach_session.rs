@@ -30,6 +30,14 @@ pub fn attach(
     let Some(client) = server.queue.items.get(item).and_then(|i| i.client) else {
         return CmdReturn::Normal;
     };
+    let read_only = server
+        .clients
+        .get(client)
+        .is_some_and(|c| c.flags.contains(ClientFlags::READONLY));
+    if read_only && (detach || kill || cwd.is_some()) {
+        queue::error(server, item, b"client is read-only");
+        return CmdReturn::Error;
+    }
     if client::registry::check_nested(server, client) {
         queue::error(
             server,
@@ -72,6 +80,17 @@ pub fn attach(
     let Some(session) = target.s else {
         return CmdReturn::Error;
     };
+    if read_only {
+        let current = server.sessions.get(session).and_then(|s| s.current);
+        let active = target
+            .w
+            .and_then(|w| server.windows.get(w))
+            .and_then(|w| w.active);
+        if target.wl != current || target.wp.is_some_and(|wp| Some(wp) != active) {
+            queue::error(server, item, b"client is read-only");
+            return CmdReturn::Error;
+        }
+    }
     if let (Some(window), Some(pane)) = (target.w, target.wp) {
         if crate::model::window::window_redraw_active_switch(server, window, Some(pane)).is_err() {
             return CmdReturn::Error;
@@ -108,12 +127,12 @@ pub fn attach(
         client::flags::set_flags(server, client, flags);
     }
     if readonly {
-        let denied = server.clients.get(client).is_some_and(|c| {
-            c.flags.contains(ClientFlags::READONLY)
-                && c.peer
+        let denied = read_only
+            && server.clients.get(client).is_some_and(|c| {
+                c.peer
                     .and_then(|p| server.process.peer_uid(p))
                     .is_some_and(|uid| uid != rmux_sys::proc::getuid())
-        });
+            });
         if denied {
             queue::error(server, item, b"client is read-only");
             return CmdReturn::Error;
@@ -152,7 +171,12 @@ pub fn attach(
             client::lifecycle::detach(server, other, kill);
         }
     }
-    if !no_environment {
+    if !no_environment
+        && server
+            .clients
+            .get(client)
+            .is_some_and(|c| !c.flags.contains(ClientFlags::READONLY))
+    {
         operations::update_session_environment(server, session, client);
     }
     if let Some(c) = server.clients.get_mut(client) {
@@ -277,5 +301,25 @@ mod tests {
                 Some(target)
             );
         }
+    }
+
+    #[test]
+    fn read_only_client_cannot_attach_to_another_pane() {
+        let mut server = Server::default();
+        let session = create_session(&mut server, b"ro");
+        let (window, link, target) = create_window(&mut server, session, 0);
+        let active = split(&mut server, window, target);
+        window::window_set_active_pane(&mut server, window, active, false).unwrap();
+        let current = source(&server, link, active);
+        let item = item(&mut server, current, current);
+        let mut client = client::Client::new(None, (0, 0));
+        client.session = Some(session);
+        client.flags.insert(ClientFlags::READONLY);
+        let client = server.clients.insert(client).unwrap();
+        server.queue.items.get_mut(item).unwrap().client = Some(client);
+        let command = command(&metadata::CMD_ATTACH_SESSION, &[(b't', Some(b"ro:0.0"))]);
+
+        assert_eq!(execute(&mut server, &command, item), CmdReturn::Error);
+        assert_eq!(server.windows.get(window).unwrap().active, Some(active));
     }
 }
