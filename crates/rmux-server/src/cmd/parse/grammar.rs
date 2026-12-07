@@ -184,8 +184,6 @@ impl<C: ParseContext> Parser<'_, '_, C> {
                     let command = self.command()?;
                     if self.active() && !command.arguments.is_empty() {
                         commands.push(command);
-                    } else {
-                        commands.clear();
                     }
                 }
             }

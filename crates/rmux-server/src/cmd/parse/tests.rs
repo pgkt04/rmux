@@ -466,13 +466,16 @@ fn grammar_condition_forms_nested_branches_and_side_effects() {
 }
 
 #[test]
-fn grammar_assignment_clearing_limits_failures_and_parseonly() {
+fn grammar_assignment_chaining_limits_failures_and_parseonly() {
     let mut context = Context::default();
-    assert!(printed(b"display first ; A=x", &mut context).is_empty());
+    assert_eq!(
+        printed(b"display first ; A=x", &mut context),
+        b"display-message first"
+    );
     assert_eq!(context.environment.get(b"A".as_slice()).unwrap(), b"x");
     assert_eq!(
         printed(b"display first ; A=x ; display last", &mut context),
-        b"display-message last"
+        b"display-message first ; display-message last"
     );
     let mut maximum = b"B=".to_vec();
     maximum.extend(std::iter::repeat_n(b'x', 16382));
@@ -1010,8 +1013,6 @@ fn all_21_pinned_configs_differential_source_file_n_v() {
         b"display \\u12xz",
         b"display \\uD800",
         b"display \\U00110000",
-        b"display first ; A=x",
-        b"A=x display a ; B=y ; display c",
         b"A=x B=y display a",
         b"%hidden A=x\ndisplay done",
         b"%if 1 display yes %elif 1 display later %else display no %endif",
