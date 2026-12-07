@@ -497,6 +497,15 @@ fn literal_keys_pass_the_low_byte() {
 }
 
 #[test]
+fn sent_keys_encode_like_typed_keys() {
+    let m = ScreenMode::default();
+    let sent = KeyFlags::SENT.0;
+    assert_eq!(encode(m, u64::from(b'a') | sent).unwrap(), b"a");
+    assert_eq!(encode(m, u64::from(b'b') | CTRL | sent).unwrap(), b"\x02");
+    assert_eq!(encode(m, SpecialKey::UP | sent).unwrap(), b"\x1b[A");
+}
+
+#[test]
 fn paste_keys_need_bracketpaste() {
     let off = ScreenMode::default();
     let on = ScreenMode::BRACKETPASTE;

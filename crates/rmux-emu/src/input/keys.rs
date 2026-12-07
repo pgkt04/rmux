@@ -403,11 +403,11 @@ pub fn encode_key(
     policy: &KeyPolicy,
     out: &mut Vec<u8>,
 ) -> Result<(), KeyEncodeError> {
-    if key.is_mouse() {
+    let mut key = key.0 & !KeyFlags::SENT.0;
+    if KeyCode(key).is_mouse() {
         return Ok(());
     }
 
-    let mut key = key.0;
     if key & LITERAL != 0 {
         out.push(key as u8);
         return Ok(());
