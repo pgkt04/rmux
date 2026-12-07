@@ -278,6 +278,56 @@ fn resize_history_alt_and_no_alt_cursor_restore() {
 }
 
 #[test]
+fn alternate_off_keeps_stale_saved_row_inside_saved_grid() {
+    let mut registry = HyperlinkRegistry::new();
+    let mut s = Screen::new(20, 6, 0, ScreenResetPolicy::default(), &mut registry).unwrap();
+    let cell = GridCell::default();
+    let resize = |s: &mut Screen, sy| {
+        s.resize(
+            20,
+            sy,
+            false,
+            #[cfg(feature = "sixel")]
+            None,
+        )
+    };
+    s.cy = 5;
+    assert!(s.alternate_on(
+        &cell,
+        true,
+        #[cfg(feature = "sixel")]
+        None
+    ));
+    assert!(s.alternate_off(
+        None,
+        true,
+        #[cfg(feature = "sixel")]
+        None
+    ));
+    resize(&mut s, 4);
+    assert!(s.alternate_on(
+        &cell,
+        false,
+        #[cfg(feature = "sixel")]
+        None
+    ));
+    resize(&mut s, 2);
+    assert!(s.alternate_off(
+        None,
+        true,
+        #[cfg(feature = "sixel")]
+        None
+    ));
+    assert_eq!((s.grid.sy(), s.cy), (2, 1));
+    s.release(
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    )
+    .unwrap();
+}
+
+#[test]
 fn mode_and_reusable_print_diagnostics() {
     assert_eq!(mode_to_string(ScreenMode(0)), "NONE");
     assert_eq!(mode_to_string(ScreenMode::ALL_MODES), "ALL");

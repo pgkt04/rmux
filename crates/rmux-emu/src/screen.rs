@@ -685,6 +685,7 @@ impl Screen {
         }
         let alternate = self.is_alternate();
         if let Some(mut saved) = self.saved_grid.take() {
+            self.cy = self.cy.min(self.grid.sy() - 1);
             self.grid
                 .duplicate_lines(self.grid.hsize(), &saved, 0, saved.sy());
             let first = self.grid.hsize();
