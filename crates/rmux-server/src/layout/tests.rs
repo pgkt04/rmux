@@ -1567,6 +1567,17 @@ fn parse_v1_one_child_nodes_and_depth() {
 }
 
 #[test]
+fn parse_v1_trims_a_node_emptied_by_trimming() {
+    let mut srv = FakeServer::new();
+    let (w, p0) = srv.window(80, 24);
+    let body = "80x24,0,0{20x24,0,0,20x24,21,0,38x24,42,0[38x24,42,0]}";
+    parse(&mut srv, w, with_checksum(body).as_bytes()).unwrap();
+    tree_ok(&srv, w);
+    assert_eq!(srv.cells.len(), 1);
+    assert_eq!(pane_geom(&srv, p0), (0, 0, 80, 24));
+}
+
+#[test]
 fn parse_v1_keeps_floats() {
     let mut srv = FakeServer::new();
     let (w, m0) = srv.window(80, 24);

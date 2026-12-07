@@ -93,7 +93,10 @@ fn find_bottomright(cells: &Cells, mut lc: LayoutCellId) -> LayoutCellId {
         if c.is_leaf() {
             return lc;
         }
-        lc = *c.children.last().expect("layout node without children");
+        match c.children.last() {
+            Some(&last) => lc = last,
+            None => return lc,
+        }
     }
 }
 
@@ -408,7 +411,9 @@ fn parse_fit<H: LayoutHost>(
         )));
     }
     loop {
-        let root = pctx.root.expect("constructed layout without a root");
+        let Some(root) = pctx.root else {
+            return Err(err("layout has no cells"));
+        };
         let ncells = count_cells(host.cells(), root, with_floating);
         if npanes > ncells {
             return Err(LayoutError::new(format!(
