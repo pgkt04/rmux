@@ -259,7 +259,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
     }
 
     if args.has(b'N') != 0 {
-        match args.strtonum_and_expand(server, b'N', 1, i64::from(u32::MAX), item) {
+        match args.strtonum_and_expand(server, b'N', 1, 1000, item) {
             Ok(n) => np = n as u32,
             Err(cause) => {
                 let mut msg = b"repeat count ".to_vec();
@@ -447,6 +447,27 @@ mod tests {
         assert_eq!(execute(&mut server, &pane_input, item), CmdReturn::Normal);
         let key_table = command(&metadata::CMD_SEND_KEYS, &[(b'K', None)]);
         assert_eq!(execute(&mut server, &key_table, item), CmdReturn::Error);
+    }
+
+    #[test]
+    fn repeat_count_is_capped_at_one_thousand() {
+        use super::super::break_pane::tests::{
+            command, create_session, create_window, item, source,
+        };
+        use crate::cmd::metadata;
+
+        let mut server = Server::default();
+        let session = create_session(&mut server, b"keys");
+        let (_, link, pane) = create_window(&mut server, session, 0);
+        let target = source(&server, link, pane);
+        let item = item(&mut server, target, target);
+        for (count, expected) in [
+            (&b"1000"[..], CmdReturn::Normal),
+            (b"1001", CmdReturn::Error),
+        ] {
+            let command = command(&metadata::CMD_SEND_KEYS, &[(b'N', Some(count))]);
+            assert_eq!(execute(&mut server, &command, item), expected);
+        }
     }
 
     #[test]
