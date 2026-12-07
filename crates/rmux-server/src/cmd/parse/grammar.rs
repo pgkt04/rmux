@@ -292,17 +292,16 @@ impl<C: ParseContext> Parser<'_, '_, C> {
         };
         while self.peek() == &Token::Elif {
             self.take();
-            let flag = self.format()?;
+            let flag = self.format()? && selected.is_none();
             *self.scopes.last_mut().expect("condition scope") = flag;
             let commands = self.condition_body(multiline)?;
-            if selected.is_none() && flag {
+            if flag {
                 selected = Some(commands);
             }
         }
         if self.peek() == &Token::Else {
             self.take();
-            let scope = self.scopes.last_mut().expect("condition scope");
-            *scope = !*scope;
+            *self.scopes.last_mut().expect("condition scope") = selected.is_none();
             let commands = self.condition_body(multiline)?;
             if selected.is_none() {
                 selected = Some(commands);

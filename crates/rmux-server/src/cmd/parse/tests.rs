@@ -431,10 +431,17 @@ fn grammar_condition_forms_nested_branches_and_side_effects() {
                         printed(source.as_bytes(), &mut context),
                         format!("display-message {selected}").as_bytes()
                     );
-                    assert_eq!(context.environment.contains_key(b"A".as_slice()), first);
-                    assert_eq!(context.environment.contains_key(b"B".as_slice()), middle);
-                    assert_eq!(context.environment.contains_key(b"C".as_slice()), last);
-                    assert_eq!(context.environment.contains_key(b"D".as_slice()), !last);
+                    for (name, branch) in [
+                        ("A", "first"),
+                        ("B", "middle"),
+                        ("C", "last"),
+                        ("D", "else"),
+                    ] {
+                        assert_eq!(
+                            context.environment.contains_key(name.as_bytes()),
+                            branch == selected
+                        );
+                    }
                     assert_eq!(context.conditions.len(), 3);
                 }
             }
