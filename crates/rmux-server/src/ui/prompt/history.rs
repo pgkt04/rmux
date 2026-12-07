@@ -144,6 +144,7 @@ pub fn up<'a>(
 ) -> Option<&'a [u8]> {
     let t = slot(ty)?;
     let size = h.lists[t].len() as u32;
+    idx[t] = idx[t].min(size);
     if size == 0 || idx[t] == size {
         return None;
     }
@@ -157,6 +158,7 @@ pub fn down<'a>(h: &'a PromptHistory, idx: &mut [u32; PROMPT_NTYPES], ty: Prompt
         return b"";
     };
     let size = h.lists[t].len() as u32;
+    idx[t] = idx[t].min(size);
     if size == 0 || idx[t] == 0 {
         return b"";
     }
@@ -261,6 +263,24 @@ mod tests {
         assert_eq!(down(&h, &mut idx, c), b"");
         assert_eq!(up(&h, &mut idx, PromptType::Search), None);
         assert_eq!(down(&h, &mut idx, PromptType::Invalid), b"");
+    }
+
+    #[test]
+    fn navigation_clamps_index_after_history_shrinks() {
+        let mut h = PromptHistory::default();
+        let c = PromptType::Command;
+        for l in [b"one", b"two", b"six"] {
+            add(&mut h, 10, l, c);
+        }
+        let mut idx = [0u32; PROMPT_NTYPES];
+        for _ in 0..3 {
+            up(&h, &mut idx, c);
+        }
+        let mut down_idx = idx;
+        add(&mut h, 1, b"six", c);
+        assert_eq!(up(&h, &mut idx, c), None);
+        assert_eq!(down(&h, &mut down_idx, c), b"");
+        assert_eq!(up(&h, &mut down_idx, c), Some(&b"six"[..]));
     }
 
     #[test]
