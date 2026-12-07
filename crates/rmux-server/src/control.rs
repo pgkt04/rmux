@@ -448,6 +448,7 @@ impl ControlState {
         now: u64,
     ) {
         if self.no_output || self.ignore_output || self.exiting {
+            self.discard_pane(public);
             if let Some(p) = self.panes.get_mut(&public) {
                 p.sent = end;
                 p.queued = end;
@@ -456,6 +457,7 @@ impl ControlState {
         }
         self.add_pane(public, pane, parser);
         if self.panes[&public].flags.off || self.panes[&public].flags.paused {
+            self.discard_pane(public);
             let p = self.panes.get_mut(&public).unwrap();
             p.sent = end;
             p.queued = end;
