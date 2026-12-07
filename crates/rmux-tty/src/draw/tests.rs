@@ -458,6 +458,38 @@ fn clamp_preserves_signed_and_status_adjusted_offsets() {
     );
 }
 #[test]
+fn clamp_area_keeps_rows_below_top_status_lines() {
+    let mut registry = HyperlinkRegistry::default();
+    let s = Screen::new(80, 24, 0, ScreenResetPolicy::default(), &mut registry).unwrap();
+    let ctx = TtyCtx {
+        s: &s,
+        cell: &DEFAULT_CELL,
+        flags: TtyCtxFlags::WINDOW_BIGGER,
+        data: TtyCommandData::Count(0),
+        ocx: 0,
+        ocy: 0,
+        orupper: 0,
+        orlower: 23,
+        xoff: 0,
+        yoff: 2,
+        rxoff: 0,
+        ryoff: 0,
+        sx: 80,
+        sy: 24,
+        bg: 8,
+        defaults: DEFAULT_CELL,
+        style_ctx: TtyStyleCtx::default(),
+        wox: 0,
+        woy: 1,
+        wsx: 80,
+        wsy: 10,
+    };
+    let top = clamp_area(&ctx, 0, 0, 80, 5).unwrap();
+    assert_eq!((top.y, top.height), (2, 4));
+    let bottom = clamp_area(&ctx, 0, 8, 80, 5).unwrap();
+    assert_eq!((bottom.y, bottom.height), (9, 3));
+}
+#[test]
 #[should_panic(expected = "clamp result")]
 fn clamp_invariant_failure_is_not_skipped() {
     clamp_axis(0, 100, 5, 2, 40, true);
