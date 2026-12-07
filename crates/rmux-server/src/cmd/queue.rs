@@ -846,12 +846,23 @@ fn fire_command(runtime: &mut dyn QueueRuntime, id: QueueItemId, cmd: &Command) 
         None
     };
     let current = runtime.store().items.get(id).expect("item").client;
-    let client = find::client(
-        runtime.model(),
-        current,
-        target,
-        if explicit { quiet } else { true },
-    );
+    let readonly = guard_flags != 0
+        && !cmd.entry.flags.contains(CommandFlags::READONLY)
+        && saved.is_some_and(|c| {
+            runtime
+                .client_view(c)
+                .is_some_and(|c| c.flags.contains(ClientFlags::READONLY))
+        });
+    let client = if readonly {
+        Err(ByteString::from("client is read-only"))
+    } else {
+        find::client(
+            runtime.model(),
+            current,
+            target,
+            if explicit { quiet } else { true },
+        )
+    };
     let mut retval = CmdReturn::Error;
     match client {
         Err(cause) => error(runtime, id, &cause),
@@ -1607,6 +1618,28 @@ mod tests {
                 .contains(&ByteString::from("guard:0:Begin:42:2:1"))
         );
         assert!(host.trace.contains(&ByteString::from("guard:0:End:42:2:1")));
+    }
+    #[test]
+    fn read_only_control_client_runs_only_read_only_commands() {
+        let mut host = Host::new();
+        host.flags[0].insert(ClientFlags::CONTROL | ClientFlags::READONLY);
+        let state = host
+            .store
+            .new_state(&host.model, None, None, QueueStateFlags::CONTROL)
+            .unwrap();
+        let batch = host.store.get_command(list(&[1]), Some(state)).unwrap();
+        host.store.free_state(state).unwrap();
+        append(&mut host, Some(cid(0)), batch).unwrap();
+        next(&mut host, Some(cid(0)));
+        assert!(!host.trace.contains(&ByteString::from("exec")));
+        assert!(
+            host.trace
+                .contains(&ByteString::from("control:client is read-only"))
+        );
+        assert!(
+            host.trace
+                .contains(&ByteString::from("guard:0:Error:42:1:1"))
+        );
     }
     #[test]
     fn every_error_output_route_print_and_read_only_callback() {

@@ -27,6 +27,12 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
     let Some(tc) = item_target_client(server, item) else {
         return fail(server, item, b"no current client");
     };
+    let read_only = c
+        .and_then(|c| server.clients.get(c))
+        .is_some_and(|c| c.flags.contains(ClientFlags::READONLY));
+    if read_only && c != Some(tc) {
+        return fail(server, item, b"client is read-only");
+    }
 
     let (kind, flags) = match tflag {
         Some(t) if is_pane_target(t) => (CmdFindType::Pane, CmdFindFlags::default()),
@@ -51,6 +57,16 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
     };
     let wl = target.wl;
     let wp = target.wp;
+    if read_only {
+        let current = server.sessions.get(s).and_then(|s| s.current);
+        let active = target
+            .w
+            .and_then(|w| server.windows.get(w))
+            .and_then(|w| w.active);
+        if wl != current || wp.is_some_and(|wp| Some(wp) != active) {
+            return fail(server, item, b"client is read-only");
+        }
+    }
 
     if args.has(b'r') != 0 {
         let read_only = server
@@ -174,7 +190,12 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
         }
     }
 
-    if args.has(b'E') == 0 {
+    if args.has(b'E') == 0
+        && server
+            .clients
+            .get(tc)
+            .is_some_and(|c| !c.flags.contains(ClientFlags::READONLY))
+    {
         update_session_environment(server, s, tc);
     }
 
@@ -188,7 +209,11 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
 
 #[cfg(test)]
 mod tests {
-    use super::is_pane_target;
+    use super::super::break_pane::tests::{
+        command, create_session, create_window, item, source, split,
+    };
+    use super::*;
+    use crate::cmd::metadata;
 
     #[test]
     fn pane_target_classification() {
@@ -203,5 +228,27 @@ mod tests {
         assert!(!is_pane_target(b""));
         assert!(!is_pane_target(b"$3"));
         assert!(!is_pane_target(b"main\0:1"));
+    }
+
+    #[test]
+    fn read_only_client_cannot_switch_to_another_pane() {
+        let mut server = Server::default();
+        let s = create_session(&mut server, b"ro");
+        let (w, wl, first) = create_window(&mut server, s, 0);
+        let active = split(&mut server, w, first);
+        window::window_set_active_pane(&mut server, w, active, false).unwrap();
+        let current = source(&server, wl, active);
+        let item = item(&mut server, current, current);
+        let mut c = client::Client::new(None, (0, 0));
+        c.session = Some(s);
+        c.flags.insert(ClientFlags::READONLY);
+        let c = server.clients.insert(c).unwrap();
+        let queued = server.queue.items.get_mut(item).unwrap();
+        queued.client = Some(c);
+        queued.target_client = Some(c);
+        let command = command(&metadata::CMD_SWITCH_CLIENT, &[(b't', Some(b"ro:0.0"))]);
+
+        assert_eq!(execute(&mut server, &command, item), CmdReturn::Error);
+        assert_eq!(server.windows.get(w).unwrap().active, Some(active));
     }
 }

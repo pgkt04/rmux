@@ -774,6 +774,31 @@ mod tests {
     }
 
     #[test]
+    fn read_only_item_client_disables_format_jobs() {
+        let mut server = Server::new();
+        let owner = client(&mut server, b"viewer");
+        let batch = server
+            .queue
+            .get_callback(
+                "format-test",
+                callback_for::<Server>(|_, _| CmdReturn::Normal),
+            )
+            .unwrap();
+        let item = batch.items[0];
+        server.queue.items.get_mut(item).unwrap().client = Some(owner);
+        for read_only in [false, true] {
+            if read_only {
+                let flags = &mut server.clients.get_mut(owner).unwrap().flags;
+                flags.insert(crate::client::ClientFlags::READONLY);
+            }
+            let tree = FormatTree::create(None, Some(item), 0, FormatFlags::NONE, &mut server);
+            assert_eq!(tree.flags.contains(FormatFlags::NOJOBS), read_only);
+            tree.release(&mut server);
+        }
+        server.queue.discard_batch(batch).unwrap();
+    }
+
+    #[test]
     fn format_owner_lease_exists_before_event_loop_dispatch() {
         let mut server = Server::new();
         let owner = client(&mut server, b"retained");
