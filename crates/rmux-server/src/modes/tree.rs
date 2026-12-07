@@ -1483,7 +1483,11 @@ impl<B: ModeTreeCallbacks + 'static> TreeModeState<B> {
             None,
             None,
             Some(Box::new(move |s, _, _, key| {
-                if key.0 == rmux_util::key::SpecialKey::NONE {
+                if key.0 == rmux_util::key::SpecialKey::NONE
+                    || s.clients
+                        .get(c)
+                        .is_none_or(|c| c.flags.intersects(crate::client::ClientFlags::DEAD))
+                {
                     return;
                 }
                 let mut action = None;
@@ -1700,6 +1704,48 @@ pub fn init_zoom<B: ModeTreeCallbacks + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_choice_ignores_an_opener_that_went_away() {
+        use crate::cmd::commands::break_pane::tests::{create_session, create_window};
+        use crate::modes::window_tree::{WindowTreeBackend, WindowTreeDriver};
+        let mut s = Server::default();
+        let session = create_session(&mut s, b"main");
+        let (window, _, wp) = create_window(&mut s, session, 0);
+        let target = crate::cmd::find::from_pane(&s, wp, Default::default()).unwrap();
+        let mut args = crate::cmd::arguments::Args::create();
+        args.set(b'y', None, Default::default());
+        let mode = crate::model::pane::pane_set_mode(
+            &mut s,
+            wp,
+            b"tree-mode",
+            Default::default(),
+            std::rc::Rc::new(WindowTreeDriver { args, target }),
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        let attached = || {
+            let mut client = crate::client::Client::new(None, (0, 0));
+            client.session = Some(session);
+            client
+        };
+        let opener = s.clients.insert(attached()).unwrap();
+        with_live::<WindowTreeBackend>(&mut s, mode, |s, state, _| {
+            state.display_menu(s, mode, Some(opener), 0, 0, false);
+        });
+        assert!(s.windows.get(window).unwrap().menu.is_some());
+        s.clients.request_remove(opener).unwrap();
+        let other = s.clients.insert(attached()).unwrap();
+        assert!(crate::ui::menu::menu_key(
+            &mut s,
+            other,
+            window,
+            &crate::client::KeyEvent::new(KeyCode(u64::from(b'x'))),
+        ));
+        with_live::<WindowTreeBackend>(&mut s, mode, |_, state, _| {
+            assert!(state.tree.prompt.is_none());
+        });
+    }
     #[test]
     fn selection_clamps_after_shrink_and_both_edges() {
         let mut tree = ModeTreeData::start(80, 10, ModeTreePreview::Off);
