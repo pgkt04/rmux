@@ -1,5 +1,5 @@
 // Ported from tmux cmd-send-keys.c @ 8f25579c
-use super::support::{fail, item_event, item_target, item_target_client};
+use super::support::{fail, item_client, item_event, item_target, item_target_client};
 use crate::client::{ClientFlags, KeyEvent};
 use crate::cmd::key_bindings;
 use crate::cmd::queue::CmdReturn;
@@ -242,7 +242,19 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
     let count = args.count();
     let mut np: u32 = 1;
 
-    if client_flags(server, tc).intersects(ClientFlags::READONLY) && args.has(b'X') == 0 {
+    let c = item_client(server, item);
+    let xflag = args.has(b'X') != 0;
+    if client_flags(server, c).intersects(ClientFlags::READONLY)
+        && crate::cmd::queue::running(&server.queue, None) != Some(item)
+        && (c != tc || !xflag)
+    {
+        return fail(server, item, b"client is read-only");
+    }
+    if !xflag
+        && args.has(b'M') == 0
+        && args.has(b'K') != 0
+        && client_flags(server, tc).intersects(ClientFlags::READONLY)
+    {
         return fail(server, item, b"client is read-only");
     }
 
@@ -255,7 +267,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
                 return fail(server, item, msg);
             }
         }
-        if has_mode && (args.has(b'X') != 0 || count == 0) {
+        if has_mode && (xflag || count == 0) {
             if !pane_mode_has_command(server, wp) {
                 return fail(server, item, b"not in a mode");
             }
@@ -265,7 +277,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
         }
     }
 
-    if args.has(b'X') != 0 {
+    if xflag {
         if !has_mode || !pane_mode_has_command(server, wp) {
             return fail(server, item, b"not in a mode");
         }
@@ -413,6 +425,28 @@ mod tests {
                 assert_eq!(bytes, expected);
             }
         }
+    }
+
+    #[test]
+    fn read_only_target_client_only_blocks_key_table_input() {
+        use super::super::break_pane::tests::{
+            command, create_session, create_window, item, source,
+        };
+        use crate::cmd::metadata;
+
+        let mut server = Server::default();
+        let session = create_session(&mut server, b"keys");
+        let (_, link, pane) = create_window(&mut server, session, 0);
+        let target = source(&server, link, pane);
+        let item = item(&mut server, target, target);
+        let mut viewer = crate::client::Client::new(None, (0, 0));
+        viewer.flags.insert(ClientFlags::READONLY);
+        let viewer = server.clients.insert(viewer).unwrap();
+        server.queue.items.get_mut(item).unwrap().target_client = Some(viewer);
+        let pane_input = command(&metadata::CMD_SEND_KEYS, &[]);
+        assert_eq!(execute(&mut server, &pane_input, item), CmdReturn::Normal);
+        let key_table = command(&metadata::CMD_SEND_KEYS, &[(b'K', None)]);
+        assert_eq!(execute(&mut server, &key_table, item), CmdReturn::Error);
     }
 
     #[test]
