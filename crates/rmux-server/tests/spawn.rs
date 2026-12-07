@@ -331,3 +331,36 @@ fn editor_process_is_modal_and_returns_the_written_file() {
     assert_eq!(*calls.borrow(), vec![Some(b"edited".to_vec())]);
     assert!(!std::path::Path::new(std::str::from_utf8(&path).unwrap()).exists());
 }
+
+#[test]
+fn kill_respawn_of_zoomed_window_drops_removed_panes_from_layout() {
+    let (mut server, mut context) = fixture();
+    context.flags = SpawnFlags::EMPTY;
+    let link = spawn_window(&mut server, &mut context).unwrap();
+    let first = context.pane.unwrap();
+    let window = server.winlinks.get(link).unwrap().window;
+    let cell = rmux_server::layout::split_pane(
+        &mut server,
+        first,
+        rmux_server::layout::LayoutType::Topbottom,
+        -1,
+        SpawnFlags::default(),
+    )
+    .unwrap();
+    context.layout_cell = Some(cell);
+    let second = spawn_pane(&mut server, &mut context).unwrap();
+    assert!(rmux_server::model::window::window_zoom(&mut server, window, second).unwrap());
+    context.flags = SpawnFlags::EMPTY | SpawnFlags::RESPAWN | SpawnFlags::KILL;
+    context.layout_cell = None;
+    spawn_window(&mut server, &mut context).unwrap();
+    assert!(server.panes.get(second).is_none());
+    assert!(
+        server
+            .windows
+            .get(window)
+            .unwrap()
+            .saved_layout_root
+            .is_none()
+    );
+    assert!(!rmux_server::model::window::window_unzoom(&mut server, window, true).unwrap());
+}
