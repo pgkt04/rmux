@@ -310,12 +310,12 @@ fn size_31_and_32_packing() {
 
 #[test]
 fn default_table_counts() {
-    assert_eq!(DEFAULT_WIDTHS.len(), 153);
-    assert_eq!(SKIN_TONE_BASES.len(), 81);
+    assert_eq!(DEFAULT_WIDTHS.len(), 158);
+    assert_eq!(SKIN_TONE_BASES.len(), 136);
     assert_eq!(WHITESPACE.len(), 25);
     let mut cache = WidthCache::new();
     cache.rebuild(std::iter::empty());
-    assert_eq!(cache.len(), 153);
+    assert_eq!(cache.len(), 158);
     assert_eq!(cache.get(0x1F1E6), Some(1));
     assert_eq!(cache.get(0x1F3FB), Some(2));
     assert_eq!(cache.get(0x270A), Some(2));
@@ -551,6 +551,31 @@ fn text_presentation_person_and_hand_widths_and_skin_tones() {
         assert_eq!(Utf8Data::from_wc(wc).unwrap().width, 1, "U+{wc:05X}");
         let base = Utf8Data::from_wc(wc).unwrap();
         assert!(should_combine(&tone, &base), "U+{wc:05X}");
+    }
+}
+
+#[test]
+fn added_emoji_widths_and_modifier_base_table() {
+    setup();
+    let tone = Utf8Data::from_wc(0x1F3FB).unwrap();
+    for wc in [0x1F46A, 0x1F46F, 0x1F93C, 0x1FAF9, 0x1FAFA] {
+        assert_eq!(with_width_cache(|c| c.get(wc)), Some(2), "U+{wc:05X}");
+        assert_eq!(Utf8Data::from_wc(wc).unwrap().width, 2, "U+{wc:05X}");
+    }
+    for wc in [
+        0x1F385, 0x1F3C2, 0x1F3C3, 0x1F3C4, 0x1F3C7, 0x1F3CA, 0x1F442, 0x1F443, 0x1F446, 0x1F447,
+        0x1F448, 0x1F449, 0x1F44A, 0x1F46A, 0x1F46B, 0x1F46C, 0x1F46D, 0x1F46F, 0x1F48F, 0x1F491,
+        0x1F6A3, 0x1F6C0, 0x1F6CC, 0x1F90C, 0x1F90F, 0x1F918, 0x1F919, 0x1F91A, 0x1F91B, 0x1F91C,
+        0x1F91D, 0x1F91E, 0x1F91F, 0x1F930, 0x1F931, 0x1F932, 0x1F933, 0x1F934, 0x1F935, 0x1F936,
+        0x1F93C, 0x1F977, 0x1F9BB, 0x1FAC3, 0x1FAC4, 0x1FAC5, 0x1FAF0, 0x1FAF1, 0x1FAF2, 0x1FAF3,
+        0x1FAF4, 0x1FAF5, 0x1FAF6, 0x1FAF7, 0x1FAF8, 0x1FAF9, 0x1FAFA,
+    ] {
+        let base = Utf8Data::from_wc(wc).unwrap();
+        assert!(should_combine(&tone, &base), "U+{wc:05X}");
+    }
+    for wc in [0x1F9DE, 0x1F9DF] {
+        let base = Utf8Data::from_wc(wc).unwrap();
+        assert!(!should_combine(&tone, &base), "U+{wc:05X}");
     }
 }
 
