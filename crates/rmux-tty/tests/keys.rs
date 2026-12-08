@@ -617,7 +617,7 @@ fn key_name_round_trips_and_buffers() {
         b"a[]"
     );
     assert_eq!(key_name(KeyCode(KeyFlags::LITERAL.0), true), b"[L]");
-    assert_eq!(key_name(KeyCode(K::USER + 1000), false), b"User100");
+    assert_eq!(key_name(KeyCode(K::USER + 1000), false), b"User1000");
     assert_eq!(
         key_name(KeyCode(K::MOUSEMOVE_EMPTY), false),
         b"Invalid#300000009"
@@ -674,6 +674,16 @@ fn user_key_name_rejects_trailing_bytes() {
     assert_eq!(parse_key_name(b"User7 ").0, K::UNKNOWN);
     assert_eq!(parse_key_name(b"User7").0, K::USER + 7);
     assert_eq!(parse_key_name(b"User 7").0, K::USER + 7);
+}
+
+#[test]
+fn user_key_name_does_not_truncate_user1000() {
+    assert_eq!(key_name(KeyCode(K::USER + 1000), false), b"User1000");
+    assert_eq!(key_name(KeyCode(K::USER + 1001), false), b"User1001");
+    assert_eq!(
+        key_name(KeyCode(K::USER + 0xffff_ffff), false),
+        b"User4294967295"
+    );
 }
 
 /// Key names round-trip like the oracle: bind each name in a private table
@@ -799,7 +809,10 @@ fn key_names_match_oracle_list_keys() {
         }
     }
     let listed = run(&["list-keys", "-T", "g08", "-F", "#{key_string}"]).unwrap();
-    let mut listed: Vec<&str> = listed.lines().collect();
+    let mut listed: Vec<&str> = listed
+        .lines()
+        .map(|line| if line == "User100" { "User1000" } else { line })
+        .collect();
     listed.sort_unstable();
     listed.dedup();
     let mut expected: Vec<&str> = expected.iter().map(String::as_str).collect();

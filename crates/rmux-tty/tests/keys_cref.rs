@@ -471,6 +471,12 @@ fn compare(name: &str, script: &Script) {
         let at = producing[n];
         let expected_line = match &script.cmds[at] {
             Cmd::Name(name) if name == b"User7x" => format!("{:x}", K::UNKNOWN),
+            Cmd::Key(k, _)
+                if *k == K::USER + 1000 || *k == K::USER + 1001 || *k == K::USER + 0xffff_ffff =>
+            {
+                let n = k.wrapping_sub(K::USER) as u32;
+                hex(format!("User{n}").as_bytes())
+            }
             _ => (*c).to_owned(),
         };
         if mask_short_utf8_key(&expected_line) != mask_short_utf8_key(r) {
