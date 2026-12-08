@@ -599,6 +599,59 @@ fn ncv_clears_incompatible_attributes_with_colours() {
 }
 
 #[test]
+fn bright_fg_reset_checks_fg_range_not_bg() {
+    let (mut tty, _master, mut state) = fixture();
+    tty.term_mut().apply(b"colors=256", false, TtyTermFlags(0));
+    let bg256 = Colour(ColourFlags::_256.bits() as i32 | 100);
+    let fg256 = Colour(ColourFlags::_256.bits() as i32 | 200);
+
+    tty.attributes(
+        &mut state,
+        &GridCell {
+            fg: Colour(91),
+            bg: bg256,
+            ..DEFAULT_CELL
+        },
+        None,
+    );
+    assert_eq!(bytes(&mut tty), b"<f9><b100>");
+
+    tty.attributes(
+        &mut state,
+        &GridCell {
+            fg: Colour(1),
+            bg: bg256,
+            ..DEFAULT_CELL
+        },
+        None,
+    );
+    assert_eq!(bytes(&mut tty), b"Z<f1><b100>");
+
+    tty.attributes(&mut state, &DEFAULT_CELL, None);
+    bytes(&mut tty);
+
+    tty.attributes(
+        &mut state,
+        &GridCell {
+            fg: fg256,
+            ..DEFAULT_CELL
+        },
+        None,
+    );
+    assert_eq!(bytes(&mut tty), b"<f200>");
+
+    tty.attributes(
+        &mut state,
+        &GridCell {
+            fg: Colour(1),
+            ..DEFAULT_CELL
+        },
+        None,
+    );
+    assert_eq!(bytes(&mut tty), b"<f1>");
+}
+
+#[test]
 fn colour_downgrade_tables_palette_theme_and_fallback() {
     let (mut tty, _master, mut state) = fixture();
     for colours in [8, 16, 256] {
@@ -676,7 +729,7 @@ fn colour_downgrade_tables_palette_theme_and_fallback() {
         },
         None,
     );
-    assert_eq!(bytes(&mut tty), b"Z<b1,2,3>");
+    assert_eq!(bytes(&mut tty), b"<b1,2,3>");
 }
 
 #[test]

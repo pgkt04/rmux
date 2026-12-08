@@ -343,8 +343,7 @@ impl Tty {
         }
     }
     fn colours_fg(&mut self, state: &mut TparmState, gc: &GridCell) {
-        // Pinned C deliberately compares the old background to 97.
-        if self.cell.fg.0 >= 90 && self.cell.bg.0 <= 97 && !(90..=97).contains(&gc.fg.0) {
+        if (90..=97).contains(&self.cell.fg.0) && !(90..=97).contains(&gc.fg.0) {
             self.reset(state);
         }
         if tagged(gc.fg, ColourFlags::RGB) || tagged(gc.fg, ColourFlags::_256) {
