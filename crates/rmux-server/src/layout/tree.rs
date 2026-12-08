@@ -180,6 +180,9 @@ pub fn search_by_border(cells: &Cells, lc: LayoutCellId, x: u32, y: u32) -> Opti
     let mut last_id = None;
     for &child_id in &parent.children {
         let child = cell(cells, child_id);
+        if child.is_floating() {
+            continue;
+        }
         let g = child.g;
         if x >= g.xoff
             && x < g.xoff.wrapping_add(g.sx as i32)
