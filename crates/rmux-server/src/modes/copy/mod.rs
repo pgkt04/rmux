@@ -460,11 +460,6 @@ pub fn size_changed(server: &mut Server, mode: ModeId) {
     let marks = data(server, mode).is_some_and(|d| d.search.marks.is_some());
     select::clear_selection(server, mode);
     search::clear_marks(server, mode);
-    let style = render::render_style(server, mode);
-    render::with_pane_write(server, mode, true, |d, ctx| {
-        let height = ctx.screen.grid.sy();
-        render::write_lines(d, ctx, 0, height, &style);
-    });
     if marks && data(server, mode).is_some_and(|d| !d.timeout) {
         search::search_marks(server, mode, false);
     }
@@ -604,11 +599,11 @@ pub fn refresh_timer(server: &mut Server, mode: ModeId) {
     let can = parts_mut(server, mode)
         .is_some_and(|(d, s)| s.selection.is_none() && d.selection.cursordrag == CursorDrag::None);
     if changed && can {
-        refresh_now(server, mode);
-        render::redraw_screen(server, mode);
         if let Some(p) = server.panes.get_mut(mode.owner) {
             p.flags.insert(crate::model::PaneFlags::REDRAW);
         }
+        refresh_now(server, mode);
+        render::redraw_screen(server, mode);
     }
     refresh_arm(server, mode);
 }
@@ -1062,6 +1057,115 @@ mod tests {
         assert!(!d.refresh_active);
         assert!(d.refresh_timer.is_none());
         crate::model::pane::pane_reset_mode(&mut server, mode.owner).unwrap();
+    }
+    #[test]
+    fn manual_refresh_redraw_writes_changed_lines_to_attached_terminal() {
+        use crate::model::session::{SessionCreate, session_attach, session_create};
+        use rmux_tty::tty::{Tty, TtyHostInfo, TtyOptions};
+        use rmux_util::bytes::ByteString;
+        use std::os::fd::AsFd;
+        let mut server = Server::new();
+        let options = server.options.create(Some(server.options.global_s));
+        let session = session_create(
+            &mut server,
+            SessionCreate {
+                prefix: None,
+                name: Some(b"refresh".to_vec()),
+                cwd: b"/tmp".to_vec(),
+                environment: Default::default(),
+                options,
+                termios: None,
+            },
+        );
+        let window = crate::model::window::window_create(&mut server, 8, 3, 0, 0).unwrap();
+        let pane = crate::model::window::window_add_pane(
+            &mut server,
+            window,
+            None,
+            10,
+            crate::model::spawn::SpawnFlags::default(),
+        )
+        .unwrap();
+        crate::model::window::window_set_active_pane(&mut server, window, pane, false).unwrap();
+        crate::layout::init(&mut server, window, pane);
+        session_attach(&mut server, session, window, 0).unwrap();
+        crate::model::session::session_select(&mut server, session, 0);
+        let (master, slave, _) = rmux_sys::pty::openpty().unwrap();
+        rmux_sys::fd::set_blocking(master.as_fd(), false);
+        let tio = rmux_sys::TermiosState::get(slave.as_fd()).unwrap();
+        let mut tty = Tty::new(slave, tio, TtyHostInfo::default());
+        tty.set_size(8, 4, 0, 0);
+        let caps = ["clear=C", "cup=<%p1%d,%p2%d>", "sgr0=Z"]
+            .map(ByteString::from)
+            .to_vec();
+        tty.open(
+            &mut server.tparm,
+            b"fixture",
+            &caps,
+            &TtyOptions::default(),
+            None,
+        )
+        .unwrap();
+        tty.set_window_offset(false, 0, 0, 8, 3);
+        let mut client = crate::client::Client::new(None, (0, 0));
+        client.session = Some(session);
+        client.tty = Some(tty);
+        let client = server.clients.insert(client).unwrap();
+        server.client_order.push_back(client);
+        let driver = std::rc::Rc::new(CopyModeDriver {
+            kind: CopyModeKind::Copy {
+                source: None,
+                args: Args::default(),
+            },
+        });
+        let mode = crate::model::pane::pane_set_mode(
+            &mut server,
+            pane,
+            b"copy-mode",
+            crate::modes::WindowModeFlags::default(),
+            driver,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        row(&mut server.panes.get_mut(pane).unwrap().base, 1, b"NEW");
+        server
+            .panes
+            .get_mut(pane)
+            .unwrap()
+            .flags
+            .remove(crate::model::PaneFlags::REDRAW | crate::model::PaneFlags::DROP);
+        let drain = |server: &mut Server| {
+            let tty = server
+                .clients
+                .get_mut(client)
+                .unwrap()
+                .tty
+                .as_mut()
+                .unwrap();
+            while tty.wants_write() {
+                tty.on_writable().unwrap();
+            }
+            let mut out = Vec::new();
+            let mut buf = [0u8; 4096];
+            let mut quiet = std::time::Instant::now();
+            while quiet.elapsed() < Duration::from_millis(30) {
+                match rmux_sys::fd::read(master.as_fd(), &mut buf) {
+                    Ok(n) if n > 0 => {
+                        out.extend_from_slice(&buf[..n]);
+                        quiet = std::time::Instant::now();
+                    }
+                    _ => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+            out
+        };
+        drain(&mut server);
+        assert!(refresh_now(&mut server, mode));
+        render::redraw_screen(&mut server, mode);
+        let out = drain(&mut server);
+        assert!(out.windows(3).any(|w| w == b"NEW"), "{out:?}");
+        crate::model::pane::pane_reset_mode(&mut server, pane).unwrap();
     }
     #[test]
     fn resize_rebuilds_marks_and_stale_timer_cannot_target_reused_mode() {

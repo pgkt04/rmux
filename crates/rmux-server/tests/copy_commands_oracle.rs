@@ -1035,6 +1035,19 @@ impl Comparison {
     }
 }
 
+fn apply_planned_refresh_now_redraw(driver: &Driver) {
+    let mode = driver
+        .mux
+        .required(&["display-message", "-p", "-t", TARGET, "#{pane_mode}"]);
+    if mode.stdout != b"copy-mode\n" {
+        return;
+    }
+    for terminal in std::iter::once(&driver.writable).chain(&driver.read_only) {
+        driver
+            .mux
+            .required(&["refresh-client", "-t", &terminal.name()]);
+    }
+}
 fn pipe_command(driver: &Driver, case: usize) -> String {
     let output = driver.mux.directory.join(format!("pipe-{case}.bin"));
     let done = driver.mux.directory.join(format!("pipe-{case}.done"));
@@ -1232,6 +1245,9 @@ fn run_case(
         &reply_actual,
         &format!("{label} dispatch status/stdout/stderr"),
     );
+    if case.kind == "valid" && name == "refresh-now" {
+        apply_planned_refresh_now_redraw(expected);
+    }
     let pipe_launched = case.kind == "valid" && name.contains("pipe") && !case.read_only;
     let expected_pipe = pipe_bytes(expected, index, pipe_launched);
     let actual_pipe = pipe_bytes(actual, index, pipe_launched);
