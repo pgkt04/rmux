@@ -1119,7 +1119,8 @@ fn handle_key0_inner(
         if let Some(wp) =
             wp.filter(|wp| pane_has_prompt(server, *wp) && pane_is_visible(server, *wp))
         {
-            let status_at_top = status_at_line(server, id) == 0;
+            let oo = crate::ui::styles::session_options(server, id);
+            let status_at_top = server.options.get_number(oo, b"status-position") == 0;
             match pane_prompt_key(server, wp, id, ev.key, Some(&ev.mouse), status_at_top) {
                 Ok(true) => return None,
                 Ok(false) | Err(_) => {
