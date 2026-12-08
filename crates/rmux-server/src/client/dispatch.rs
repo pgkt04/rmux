@@ -129,14 +129,20 @@ pub fn on_message(server: &mut Server, id: ClientId, message: ProtocolMessage) {
     }
 }
 
-/// `MSG_RESIZE` (`server-client.c:2581-2596`): ignored for control clients;
+/// `MSG_RESIZE` (`server-client.c:2581-2596`): ignored for control clients
+/// and closed ttys;
 /// otherwise update latest, resize the tty, repeat requests, recalculate,
 /// redraw, and fire `client-resized` when attached to a session.
 fn resize(server: &mut Server, id: ClientId) {
     let Some(c) = server.clients.get(id) else {
         return;
     };
-    if c.flags.intersects(ClientFlags::CONTROL) {
+    if c.flags.intersects(ClientFlags::CONTROL)
+        || !c
+            .tty
+            .as_ref()
+            .is_some_and(|tty| tty.flags().contains(rmux_tty::tty::TtyFlags::OPENED))
+    {
         return;
     }
     crate::client::keys::update_latest(server, id);
@@ -726,6 +732,67 @@ mod tests {
         identify_name(&mut c);
         assert_eq!(c.name.as_deref(), Some(&b"/dev/ttys3"[..]));
         assert_eq!(c.term_name.as_deref(), Some(&b"screen"[..]));
+    }
+
+    #[test]
+    fn resize_ignored_when_tty_closed() {
+        let mut server = Server::new();
+        let options = server.options.create(Some(server.options.global_s));
+        let s = crate::model::session::session_create(
+            &mut server,
+            crate::model::session::SessionCreate {
+                name: Some(b"resize".to_vec()),
+                prefix: None,
+                cwd: b"/tmp".to_vec(),
+                environment: crate::options::environment::Environment::default(),
+                options,
+                termios: None,
+            },
+        );
+        let w = crate::model::window::window_create(&mut server, 80, 24, 12, 20).unwrap();
+        let p = crate::model::window::window_add_pane(
+            &mut server,
+            w,
+            None,
+            10,
+            crate::model::spawn::SpawnFlags::default(),
+        )
+        .unwrap();
+        crate::model::window::window_set_active_pane(&mut server, w, p, false).unwrap();
+        crate::layout::init(&mut server, w, p);
+        crate::model::session::session_attach(&mut server, s, w, 0).unwrap();
+        crate::model::session::session_select(&mut server, s, 0);
+
+        let (_master, slave, _) = rmux_sys::pty::openpty().unwrap();
+        let tio = TermiosState::get(slave.as_fd()).unwrap();
+        let mut c = Client::new(None, (0, 0));
+        c.session = Some(s);
+        c.tty = Some(Tty::new(slave, tio, TtyHostInfo::default()));
+        c.term_name = Some(b"fixture".to_vec());
+        c.term_caps = vec![
+            b"clear=\x1b[H\x1b[2J".to_vec(),
+            b"cup=\x1b[%i%p1%d;%p2%dH".to_vec(),
+            b"csr=\x1b[%i%p1%d;%p2%dr".to_vec(),
+            b"sgr0=\x1b[0m".to_vec(),
+            b"am=1".to_vec(),
+        ];
+        c.flags.insert(ClientFlags::TERMINAL);
+        let id = server.clients.insert(c).unwrap();
+        lifecycle::open(&mut server, id).unwrap();
+        server
+            .clients
+            .get_mut(id)
+            .unwrap()
+            .tty
+            .as_mut()
+            .unwrap()
+            .flags_mut()
+            .remove(rmux_tty::tty::TtyFlags::OPENED);
+        server.windows.get_mut(w).unwrap().latest = None;
+
+        resize(&mut server, id);
+
+        assert_eq!(server.windows.get(w).unwrap().latest, None);
     }
 
     #[test]
