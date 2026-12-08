@@ -959,6 +959,7 @@ pub fn target(
         else {
             return failure(fs, b"no current client", true);
         };
+        fs.s = Some(s);
         if let Some(wl) = model.session(s).and_then(|s| s.current) {
             set_link(model, &mut fs, wl, false);
             active(model, &mut fs);
@@ -1718,7 +1719,7 @@ pub(crate) mod tests {
             let fs = f
                 .resolve(text, CmdFindType::Pane, CmdFindFlags::default())
                 .unwrap();
-            assert_eq!(fs.s, None);
+            assert_eq!(fs.s, Some(sid(0)));
             assert_eq!(fs.idx, -1);
             assert_eq!(fs.wp, Some(pid(0)));
         }
@@ -1841,6 +1842,26 @@ pub(crate) mod tests {
             .unwrap(),
             ByteString::from("no current target")
         );
+    }
+    #[test]
+    fn current_target_sets_client_session() {
+        let f = Fixture::new();
+        let context = FindContext {
+            client: Some(cid(0)),
+            current: from_session(&f, sid(1), CmdFindFlags::default()),
+            mouse: MouseInput::default(),
+        };
+        for text in [b"@".as_slice(), b"{active}", b"{current}"] {
+            for kind in [CmdFindType::Session, CmdFindType::Window, CmdFindType::Pane] {
+                let fs = target(&f, &context, Some(text), kind, CmdFindFlags::default()).unwrap();
+                assert_eq!(fs.s, Some(sid(0)), "{text:?} {kind:?}");
+                assert_eq!(fs.wl, Some(lid(0)), "{text:?} {kind:?}");
+                assert_eq!(fs.w, Some(wid(0)), "{text:?} {kind:?}");
+                assert_eq!(fs.wp, Some(pid(0)), "{text:?} {kind:?}");
+                assert_eq!(fs.idx, -1, "{text:?} {kind:?}");
+                assert!(fs.is_valid(&f), "{text:?} {kind:?}");
+            }
+        }
     }
     #[test]
     fn mouse_geometry_viewport_status_signed_edges() {
