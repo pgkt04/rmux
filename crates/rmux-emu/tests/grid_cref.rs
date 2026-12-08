@@ -1000,7 +1000,13 @@ impl Gen {
                 let (u, l) = (self.n(sy), self.n(sy));
                 let (u, l) = (u.min(l), u.max(l));
                 if self.n(2) == 0 {
-                    format!("vscrollup {u} {l} {bg}")
+                    if u == l && !self.m.gd.flags.intersects(GridFlags::HISTORY) {
+                        "dump".into()
+                    } else {
+                        format!("vscrollup {u} {l} {bg}")
+                    }
+                } else if u == l {
+                    "dump".into()
                 } else {
                     format!("vscrolldown {u} {l} {bg}")
                 }
