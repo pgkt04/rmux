@@ -514,6 +514,9 @@ impl Screen {
         let had_write_list = !self.write_list.is_empty();
         self.write_list.clear();
         let (sx, sy) = (sx.max(1), sy.max(1));
+        if sx != self.grid.sx() || sy != self.grid.sy() {
+            self.grid.resize_generation = self.grid.resize_generation.wrapping_add(1);
+        }
         if sx != self.grid.sx() {
             self.grid.set_sx(sx);
             self.reset_tabs();

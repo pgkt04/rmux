@@ -30,7 +30,7 @@ use crate::model::{ModelError, Server};
 pub use render::{
     current_offset, formats, get_hyperlink, get_line, get_word, set_line_numbers, style_changed,
 };
-use rmux_emu::grid::{Grid, GridFlags};
+use rmux_emu::grid::{Grid, GridFlags, GridLineFlags};
 use rmux_emu::screen::{Screen, ScreenResetPolicy};
 use rmux_util::key::KeyCode;
 pub use state::*;
@@ -186,6 +186,7 @@ pub fn sync_snapshot(data: &mut CopyModeData, source: &Grid) {
     data.sync_added = source.scroll_added;
     data.sync_collected = source.scroll_collected;
     data.sync_generation = source.scroll_generation;
+    data.sync_resize_generation = source.resize_generation;
 }
 pub fn sync_backing(data: &mut CopyModeData, source: &Screen, own_source: bool) -> bool {
     if data.backing.is_view() || !own_source {
@@ -195,7 +196,11 @@ pub fn sync_backing(data: &mut CopyModeData, source: &Screen, own_source: bool) 
     let added = sg.scroll_added.wrapping_sub(data.sync_added);
     let collected = sg.scroll_collected.wrapping_sub(data.sync_collected);
     let dg = &mut data.backing.screen_mut().grid;
-    if sg.sx() != dg.sx() || sg.sy() != dg.sy() || sg.scroll_generation != data.sync_generation {
+    if sg.sx() != dg.sx()
+        || sg.sy() != dg.sy()
+        || sg.scroll_generation != data.sync_generation
+        || sg.resize_generation != data.sync_resize_generation
+    {
         return false;
     }
     let old = dg.hsize();
@@ -215,6 +220,11 @@ pub fn sync_backing(data: &mut CopyModeData, source: &Screen, own_source: bool) 
         return false;
     };
     let kept = old - collected;
+    if kept != 0 && !sg.get_line(kept - 1).flags.contains(GridLineFlags::WRAPPED) {
+        dg.get_line_mut(old - 1)
+            .flags
+            .remove(GridLineFlags::WRAPPED);
+    }
     if added == 0 && collected == 0 {
         dg.duplicate_lines(new, sg, new, sy);
     } else {
@@ -310,6 +320,7 @@ pub fn init_copy_from(
         src.grid.scroll_added,
         src.grid.scroll_collected,
         src.grid.scroll_generation,
+        src.grid.resize_generation,
     );
     let links = src.hyperlinks.as_ref().map(|l| {
         server
@@ -343,6 +354,7 @@ pub fn init_copy_from(
     d.sync_added = counters.0;
     d.sync_collected = counters.1;
     d.sync_generation = counters.2;
+    d.sync_resize_generation = counters.3;
     render::draw_initial(server, mode, &mut visible);
     Some(visible)
 }
@@ -615,7 +627,6 @@ mod tests {
     use crate::test_common as common;
     use rmux_emu::cell::GridCell;
     use rmux_emu::colour::Colour;
-    use rmux_emu::grid::GridLineFlags;
     use rmux_emu::hyperlinks::HyperlinkRegistry;
     use rmux_util::utf8::Utf8Data;
 
@@ -1227,5 +1238,79 @@ mod tests {
         assert_eq!((visible.grid.sx(), visible.grid.sy()), (4, 2));
         assert_eq!((backing.grid.sx(), backing.grid.sy()), (4, 2));
         crate::model::pane::pane_reset_mode_all(&mut server, mode.owner).unwrap();
+    }
+    #[test]
+    fn refresh_updates_history_after_resize_and_unwraps_last_history_row() {
+        let (mut server, mode) = live_mode();
+        {
+            let base = &mut server.panes.get_mut(mode.owner).unwrap().base;
+            row(base, 0, b"old");
+            base.cy = 2;
+        }
+        do_refresh(&mut server, mode, false);
+        row(
+            &mut server.panes.get_mut(mode.owner).unwrap().base,
+            0,
+            b"new",
+        );
+        crate::model::pane::pane_resize(&mut server, mode.owner, 8, 2).unwrap();
+        do_refresh(&mut server, mode, false);
+        let d = data(&server, mode).unwrap();
+        let g = &d.backing.screen().grid;
+        assert_eq!(g.hsize(), 1);
+        assert_eq!([0, 1, 2].map(|x| g.get_cell(x, 0).data.data[0]), *b"new");
+
+        {
+            let base = &mut server.panes.get_mut(mode.owner).unwrap().base;
+            let top = base.grid.hsize();
+            row(base, top, b"abcdefgh");
+            base.grid
+                .get_line_mut(top)
+                .flags
+                .insert(GridLineFlags::WRAPPED);
+            base.grid.scroll_history(Colour(8));
+        }
+        do_refresh(&mut server, mode, false);
+        assert!(
+            data(&server, mode)
+                .unwrap()
+                .backing
+                .screen()
+                .grid
+                .get_line(1)
+                .flags
+                .contains(GridLineFlags::WRAPPED)
+        );
+
+        {
+            let base = &mut server.panes.get_mut(mode.owner).unwrap().base;
+            base.grid.set_hlimit(2);
+            base.grid.view_clear(0, 0, 8, 1, Colour(8));
+            base.grid.scroll_history(Colour(8));
+            base.grid.collect_history(true);
+        }
+        {
+            let pane = server.panes.get_mut(mode.owner).unwrap();
+            let (source, modes) = (&pane.base, &mut pane.modes);
+            let d = modes
+                .iter_mut()
+                .find(|m| m.id == mode)
+                .unwrap()
+                .data
+                .as_mut()
+                .unwrap()
+                .downcast_mut::<CopyModeData>()
+                .unwrap();
+            assert!(sync_backing(d, source, true));
+            assert!(
+                !d.backing
+                    .screen()
+                    .grid
+                    .get_line(0)
+                    .flags
+                    .contains(GridLineFlags::WRAPPED)
+            );
+        }
+        crate::model::pane::pane_reset_mode(&mut server, mode.owner).unwrap();
     }
 }
