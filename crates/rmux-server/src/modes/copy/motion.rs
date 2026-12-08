@@ -77,10 +77,19 @@ pub fn cursor_limit(server: &Server, mode: ModeId, py: u32, allow_onemore: bool)
     let Some(data) = state::data(server, mode) else {
         return 0;
     };
-    if allow_onemore || mode_keys(server, mode) != ModeKeys::Vi {
-        return find_length(data, py);
+    row_limit(
+        data,
+        !allow_onemore && mode_keys(server, mode) == ModeKeys::Vi,
+        py,
+    )
+}
+
+fn row_limit(data: &CopyModeData, vi: bool, py: u32) -> u32 {
+    if vi {
+        data.backing.screen().grid.line_limit(py)
+    } else {
+        find_length(data, py)
     }
-    data.backing.screen().grid.line_limit(py)
 }
 
 /// Cursor position in backing coordinates plus the facts every adapter
@@ -167,10 +176,10 @@ pub fn cursor_right(server: &mut Server, mode: ModeId, all: bool) {
 
 /// The preferred-column bookkeeping shared by `window_copy_cursor_up/down`.
 /// Returns `(norectsel, backing row)`.
-fn remember_column(data: &mut CopyModeData) -> (bool, u32) {
+fn remember_column(data: &mut CopyModeData, vi: bool) -> (bool, u32) {
     let norectsel = !(data.selection.active && data.selection.rectflag);
     let oy = data.backing.screen().grid.hsize() - data.oy + data.cy;
-    let ox = find_length(data, oy);
+    let ox = row_limit(data, vi, oy);
     if norectsel && data.cx != ox {
         data.lastcx = data.cx;
         data.lastsx = ox;
@@ -182,11 +191,12 @@ fn remember_column(data: &mut CopyModeData) -> (bool, u32) {
 /// `window_copy_cursor_up/down` (`window-copy.c:6538-6566`).
 fn vertical_tail(server: &mut Server, mode: ModeId, norectsel: bool) {
     if norectsel {
+        let vi = mode_keys(server, mode) == ModeKeys::Vi;
         let Some(data) = state::data(server, mode) else {
             return;
         };
         let py = data.backing.screen().grid.hsize() - data.oy + data.cy;
-        let px = find_length(data, py);
+        let px = row_limit(data, vi, py);
         let cy = data.cy;
         if (data.cx >= data.lastsx && data.cx != px) || data.cx > px {
             select::update_cursor(server, mode, px, cy);
@@ -230,7 +240,7 @@ pub fn cursor_up(server: &mut Server, mode: ModeId, scroll_only: bool) {
     let Some(data) = state::data_mut(server, mode) else {
         return;
     };
-    let (norectsel, oy) = remember_column(data);
+    let (norectsel, oy) = remember_column(data, vi);
     if data.selection.lineflag == LineSelectionDirection::LeftToRight && oy == data.selection.sely {
         select::other_end(server, mode);
     }
@@ -290,7 +300,7 @@ pub fn cursor_down(server: &mut Server, mode: ModeId, scroll_only: bool) {
     let Some(data) = state::data_mut(server, mode) else {
         return;
     };
-    let (norectsel, oy) = remember_column(data);
+    let (norectsel, oy) = remember_column(data, vi);
     if data.selection.lineflag == LineSelectionDirection::RightToLeft
         && oy == data.selection.endsely
     {
@@ -764,9 +774,9 @@ pub fn scroll_down(server: &mut Server, mode: ModeId, mut ny: u32) {
 
 /// The preferred-column restore shared by page motion and scrollbar
 /// movement (`window-copy.c:827-834,894-901`).
-fn restore_preferred_column(data: &mut CopyModeData) {
+fn restore_preferred_column(data: &mut CopyModeData, vi: bool) {
     let oy = data.backing.screen().grid.hsize() - data.oy + data.cy;
-    let ox = find_length(data, oy);
+    let ox = row_limit(data, vi, oy);
     if data.cx != ox {
         data.lastcx = data.cx;
         data.lastsx = ox;
@@ -776,6 +786,7 @@ fn restore_preferred_column(data: &mut CopyModeData) {
 
 /// The end-of-line snap after a viewport move (`window-copy.c:861-867`).
 fn snap_end_of_line(server: &mut Server, mode: ModeId) {
+    let vi = mode_keys(server, mode) == ModeKeys::Vi;
     let Some(data) = state::data(server, mode) else {
         return;
     };
@@ -783,7 +794,7 @@ fn snap_end_of_line(server: &mut Server, mode: ModeId) {
         return;
     }
     let py = data.backing.screen().grid.hsize() - data.oy + data.cy;
-    let px = find_length(data, py);
+    let px = row_limit(data, vi, py);
     if (data.cx >= data.lastsx && data.cx != px) || data.cx > px {
         cursor_end_of_line(server, mode);
     }
@@ -813,10 +824,11 @@ fn page_rows(half_page: bool, sy: u32) -> u32 {
 /// `window_copy_pageup1`.
 pub fn pageup1(server: &mut Server, mode: ModeId, half_page: bool) {
     let sy = visible_sy(server, mode);
+    let vi = mode_keys(server, mode) == ModeKeys::Vi;
     let Some(data) = state::data_mut(server, mode) else {
         return;
     };
-    restore_preferred_column(data);
+    restore_preferred_column(data, vi);
     let n = page_rows(half_page, sy);
     let hsize = data.backing.screen().grid.hsize();
     if data.oy + n > hsize {
@@ -832,10 +844,11 @@ pub fn pageup1(server: &mut Server, mode: ModeId, half_page: bool) {
 /// `window_copy_pagedown1`; true asks the caller to leave the mode.
 pub fn pagedown1(server: &mut Server, mode: ModeId, half_page: bool, scroll_exit: bool) -> bool {
     let sy = visible_sy(server, mode);
+    let vi = mode_keys(server, mode) == ModeKeys::Vi;
     let Some(data) = state::data_mut(server, mode) else {
         return false;
     };
-    restore_preferred_column(data);
+    restore_preferred_column(data, vi);
     let n = page_rows(half_page, sy);
     let backing_rows = backing_sy(data);
     if data.oy < n {
@@ -932,12 +945,13 @@ fn scroll1(
     let new_offset = slider_offset(new_slider_y, size, sb_height);
     let delta = offset as i32 - new_offset as i32;
 
+    let vi = mode_keys(server, mode) == ModeKeys::Vi;
     let Some(data) = state::data_mut(server, mode) else {
         return;
     };
     let sy = backing_sy(data);
     let hsize = data.backing.screen().grid.hsize();
-    restore_preferred_column(data);
+    restore_preferred_column(data, vi);
     if delta >= 0 {
         let n = delta as u32;
         if data.oy + n > hsize {

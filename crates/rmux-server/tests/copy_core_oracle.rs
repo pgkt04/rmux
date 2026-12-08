@@ -164,6 +164,7 @@ enum Step {
     MouseScrollbar,
     RequireFormat(&'static str, &'static str, &'static str),
     Wait(Duration),
+    Pinned(Vec<String>),
     NoteCursorX,
     Restart(String, String),
 }
@@ -221,6 +222,9 @@ impl Case {
     }
     fn wait(&mut self) {
         self.steps.push(Step::Wait(Duration::from_millis(250)));
+    }
+    fn pinned_copy(&mut self, words: &[&str]) {
+        self.steps.push(Step::Pinned(copy_args(words)));
     }
     fn note_cursor_x(&mut self) {
         self.steps.push(Step::NoteCursorX);
@@ -908,6 +912,11 @@ fn run_case(binary: &Path, case: &Case, role: &str) -> Vec<Observation> {
             }
             Step::Emit(data) => mux.emit(data),
             Step::Wait(duration) => std::thread::sleep(*duration),
+            Step::Pinned(args) => {
+                if role == "oracle" {
+                    mux.checked(args);
+                }
+            }
             Step::NoteCursorX => origin_x = cursor_x(&mux),
             Step::Restart(command, argument) => {
                 if role == "oracle" {
@@ -1505,6 +1514,7 @@ fn refresh_counter_paths_follow_and_anchor_geometry_history_generation() {
         }]);
         if !follow {
             case.repeat(2, &["scroll-down"]);
+            case.pinned_copy(&["end-of-line"]);
         }
         case.check("before-refresh");
         for (name, data) in [

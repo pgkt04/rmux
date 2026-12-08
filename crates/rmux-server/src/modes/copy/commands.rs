@@ -990,6 +990,12 @@ fn cmd_centre_horizontal(
 
 fn cmd_end_of_line(server: &mut Server, cs: &mut CopyCommandContext<'_>) -> CopyCommandAction {
     motion::cursor_end_of_line(server, cs.mode);
+    if let Some(data) = state::data_mut(server, cs.mode)
+        && !(data.selection.active && data.selection.rectflag)
+    {
+        data.lastcx = data.cx;
+        data.lastsx = data.cx;
+    }
     Move
 }
 
