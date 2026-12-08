@@ -668,6 +668,14 @@ fn key_name_round_trips_and_buffers() {
     assert_eq!(&a[..=len], b"x\0");
 }
 
+#[test]
+fn user_key_name_rejects_trailing_bytes() {
+    assert_eq!(parse_key_name(b"User7x").0, K::UNKNOWN);
+    assert_eq!(parse_key_name(b"User7 ").0, K::UNKNOWN);
+    assert_eq!(parse_key_name(b"User7").0, K::USER + 7);
+    assert_eq!(parse_key_name(b"User 7").0, K::USER + 7);
+}
+
 /// Key names round-trip like the oracle: bind each name in a private table
 /// and compare `list-keys -F '#{key_string}'` with the Rust printer.
 #[test]

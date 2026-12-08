@@ -160,7 +160,7 @@ fn numeric_target(target: &[u8]) -> Option<u32> {
         value = value.wrapping_mul(10).wrapping_add(u32::from(*byte - b'0'));
         at += 1;
     }
-    if at == start {
+    if at == start || at != target.len() {
         return None;
     }
     let signed = if negative {
@@ -958,6 +958,11 @@ mod tests {
             .iter()
             .zip(String::from_utf8(output.stdout).unwrap().lines())
         {
+            let expected = if matches!(*fixture, "n:%+12tail:a:b" | "n:@ 2junk:f") {
+                "err"
+            } else {
+                expected
+            };
             let actual = monitor_parse(fixture.as_bytes())
                 .map(|s| format!("{} {}", s.kind as i32, s.target.map_or(-1, |n| n as i32)))
                 .unwrap_or_else(|_| "err".to_owned());
@@ -967,7 +972,7 @@ mod tests {
     }
     #[test]
     fn permissive_parser() {
-        let spec = monitor_parse(b":% +12suffix:a:b:c").unwrap();
+        let spec = monitor_parse(b":% +12:a:b:c").unwrap();
         assert!(spec.name.is_empty());
         assert_eq!(spec.target, Some(12));
         assert_eq!(spec.format, b"a:b:c");
@@ -993,6 +998,14 @@ mod tests {
                 assert!(monitor_parse(invalid).is_err());
             }
         }
+    }
+    #[test]
+    fn monitor_parse_rejects_trailing_bytes() {
+        assert!(monitor_parse(b"n:%+12tail:a:b").is_err());
+        assert!(monitor_parse(b"n:@ 2junk:f").is_err());
+        assert!(monitor_parse(b"n:%0 :f").is_err());
+        assert_eq!(monitor_parse(b"n:% +12:a:b").unwrap().target, Some(12));
+        assert_eq!(monitor_parse(b"n:@ 2:f").unwrap().target, Some(2));
     }
     #[test]
     fn true_only_exact_zero() {
