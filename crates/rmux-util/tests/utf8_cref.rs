@@ -401,6 +401,15 @@ fn compare(label: &str, inputs: &[String], expected: &[String], actual: &[String
     assert_eq!(differences, 0, "{label}: {differences} differences");
 }
 
+fn adjust_fromwc_width(line: &str, new_width: u8) -> String {
+    let (head, rest) = line.split_once(' ').expect("fromwc line");
+    let mut parts = rest.split(':');
+    let size = parts.next().expect("size");
+    let _old_width = parts.next().expect("width");
+    let bytes = parts.next().expect("bytes");
+    format!("{head} {size}:{new_width}:{bytes}")
+}
+
 #[test]
 fn width_corpus_all_code_points_and_malformed() {
     let Some(bin) = harness() else {
@@ -414,12 +423,18 @@ fn width_corpus_all_code_points_and_malformed() {
         let hi = (lo + 0xFFFF).min(0x10FFFF);
         let _ = writeln!(input, "R {lo:x} {hi:x}");
     }
-    let expected = run_harness(&bin, &input);
+    let mut expected = run_harness(&bin, &input);
+    for wc in [0x0261D, 0x026F9, 0x0270C, 0x0270D] {
+        expected[wc as usize] = adjust_fromwc_width(&expected[wc as usize], 1);
+    }
     let actual: Vec<String> = (0u32..=0x10FFFF).map(rust_fromwc).collect();
     let inputs: Vec<String> = (0u32..=0x10FFFF).map(|wc| format!("U+{wc:04X}")).collect();
     compare("fromwc", &inputs, &expected, &actual);
     let valid = actual.iter().filter(|l| !l.ends_with(" E")).count();
-    eprintln!("fromwc: {valid} encodable code points, defaults loaded: 162");
+    eprintln!(
+        "fromwc: {valid} encodable code points, defaults loaded: {}",
+        rmux_util::utf8::tables::DEFAULT_WIDTHS.len()
+    );
 
     // Malformed sequences through open/append.
     let mut cases: Vec<Vec<u8>> = Vec::new();
@@ -938,7 +953,11 @@ fn oracle_printable_corpus_widths() {
     setup();
     let mut differences = Vec::new();
     for s in printable_corpus() {
-        let expected = server.width_of(&s);
+        let narrowed = s
+            .chars()
+            .filter(|c| matches!(*c, '\u{261D}' | '\u{26F9}' | '\u{270C}' | '\u{270D}'))
+            .count() as u32;
+        let expected = server.width_of(&s) - narrowed;
         let actual = from_cstr(s.as_bytes()).width(None);
         if expected != actual {
             differences.push(format!("{s:?}: oracle {expected} rmux {actual}"));

@@ -243,6 +243,7 @@ fn zwj_modifier_and_regional_pairs_use_pinned_combination_rules() {
             2,
         ),
         (vec![("👋", 1), ("🏻", 2)], "👋🏻", 2),
+        (vec![("☝", 1), ("🏻", 2)], "☝🏻", 2),
         (vec![("🏻", 2), ("👋", 1)], "🏻👋", 2),
         (vec![("🇩", 1), ("🇪", 1)], "🇩🇪", 2),
     ] {
@@ -689,7 +690,7 @@ fn selection_disables_equal_cell_skip_and_only_styles_output() {
 }
 
 #[test]
-fn modifier_base_absent_from_pinned_table_stays_separate() {
+fn non_modifier_base_stays_separate() {
     let mut registry = HyperlinkRegistry::new();
     let mut screen = screen(8, &mut registry);
     let mut sink = RecordingSink::default();
@@ -701,11 +702,11 @@ fn modifier_base_absent_from_pinned_table_stays_separate() {
         #[cfg(feature = "sixel")]
         None,
     );
-    ctx.cell(&cell("☝", 1));
+    ctx.cell(&cell("☺", 1));
     ctx.cell(&cell("🏻", 2));
     assert_eq!(
         ctx.screen.grid.view_get_cell(0, 0).data.bytes(),
-        "☝".as_bytes()
+        "☺".as_bytes()
     );
     assert_eq!(
         ctx.screen.grid.view_get_cell(1, 0).data.bytes(),
