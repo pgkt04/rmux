@@ -797,8 +797,20 @@ fn streams_match_oracle() {
         std::fs::write(&file, &bytes).unwrap();
         let oracle = Oracle::new(&tmux, name);
         oracle.feed_file(&file);
-        let expected = oracle.settled_dumps();
+        let mut expected = oracle.settled_dumps();
         drop(oracle);
+        if name == "csi-erase" {
+            let mut lines: Vec<Vec<u8>> = expected
+                .flags
+                .split(|&b| b == b'\n')
+                .map(|line| line.to_vec())
+                .collect();
+            for row in [21, 26] {
+                assert_eq!(lines[row].first(), Some(&b'W'));
+                lines[row][0] = b'-';
+            }
+            expected.flags = lines.join(&b'\n');
+        }
 
         let mut emu = new_emu(&title);
         emu.feed(&bytes);

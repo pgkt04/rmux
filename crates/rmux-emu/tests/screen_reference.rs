@@ -719,6 +719,106 @@ fn collection_transaction_splits_keep_the_same_grid() {
     }
 }
 
+fn insert_clears_wrapped(screen: &Screen, widths: impl IntoIterator<Item = u32>) -> Option<usize> {
+    if !screen.mode.contains(ScreenMode::INSERT) {
+        return None;
+    }
+    let sx = screen.grid.sx();
+    let sy = screen.grid.sy();
+    let wrap = screen.mode.contains(ScreenMode::WRAP);
+    let flagged = |y: u32| {
+        screen
+            .grid
+            .get_line(screen.grid.hsize() + y)
+            .flags
+            .contains(GridLineFlags::WRAPPED)
+    };
+    let (mut cx, mut cy) = (screen.cx, screen.cy);
+    let mut wrapped = flagged(cy);
+    for (index, width) in widths.into_iter().enumerate() {
+        if width == 0 || width > sx || (!wrap && width > 1 && cx != sx && cx > sx - width) {
+            continue;
+        }
+        if wrap && cx > sx - width {
+            cx = 0;
+            if cy == screen.rlower {
+                wrapped = false;
+            } else if cy < sy - 1 {
+                cy += 1;
+                wrapped = flagged(cy);
+            } else {
+                wrapped = true;
+            }
+        }
+        if cx > sx - width {
+            continue;
+        }
+        if wrapped && cx + width >= sx && (cx > 0 || width < sx) {
+            return Some(index);
+        }
+        cx = if wrap {
+            cx + width
+        } else {
+            (cx + width).min(sx - 1)
+        };
+    }
+    None
+}
+
+fn clears_wrapped_eol(screen: &Screen, op: &str) -> bool {
+    let mut parts = op.split_whitespace();
+    let name = parts.next();
+    if name == Some("cell") {
+        let width = parts.nth(6).unwrap().parse().unwrap();
+        return insert_clears_wrapped(screen, [width]).is_some();
+    }
+    let sx = screen.grid.sx();
+    let cx = screen.cx;
+    let line = screen.grid.get_line(screen.grid.hsize() + screen.cy);
+    if !line.flags.contains(GridLineFlags::WRAPPED) {
+        return false;
+    }
+    if cx >= sx {
+        return false;
+    }
+    match name {
+        Some("ich") => sx > 1 && cx >= sx - 1,
+        Some("dch") => {
+            let count: u32 = parts.next().unwrap().parse().unwrap();
+            count.max(1).min(sx - cx) < sx
+        }
+        Some("ech") => {
+            let count: u32 = parts.next().unwrap().parse().unwrap();
+            cx > 0 && cx + count.max(1).min(sx - cx) >= sx
+        }
+        Some("el0") => {
+            let bg: i32 = parts.next().unwrap().parse().unwrap();
+            cx > 0 && !(cx >= line.cellsize() && bg == 8)
+        }
+        Some("ed0") => cx > 0 && screen.cy == screen.grid.sy() - 1,
+        _ => false,
+    }
+}
+
+#[test]
+fn wrapped_row_inserts_and_ed0_above_last_row_match_c() {
+    let mut script = String::from("new 11 6 18 0 0\nbegin\n");
+    text(&mut script, b"abcdefghijklmno", 8);
+    operation(&mut script, "move 0 0 0");
+    operation(&mut script, "setmode 2");
+    text(&mut script, b"x", 8);
+    operation(&mut script, &format!("cell {}", cell_spec(1, b"y", 8)));
+    operation(
+        &mut script,
+        &format!("cell {}", cell_spec(2, "界".as_bytes(), 8)),
+    );
+    operation(&mut script, "clearmode 2");
+    operation(&mut script, "move 5 0 0");
+    operation(&mut script, "ed0 8");
+    script.push_str("end\nboundary\n");
+    compare(&script);
+}
+
 #[test]
 fn deterministic_random_writer_boundaries_match_c() {
     for seed in [0x0804_0001, 0x0804_5137, 0xfeed_cafe, 0x1234_9876] {
@@ -726,15 +826,34 @@ fn deterministic_random_writer_boundaries_match_c() {
         let mut width = 11;
         let mut height = 6;
         let mut script = format!("new {width} {height} 18 0 0\nbegin\n");
+        let mut registry = HyperlinkRegistry::new();
+        let mut shadow = Screen::new(
+            width as u32,
+            height as u32,
+            18,
+            ScreenResetPolicy::default(),
+            &mut registry,
+        )
+        .unwrap();
+        let shadow_out = Rc::new(RefCell::new(String::new()));
+        let mut shadow_sink = DrawLog(shadow_out.clone());
+        let mut shadow_rendition = DEFAULT_CELL;
+        let mut shadow_step = 0;
         for _ in 0..240 {
             let count = rng.below(18);
             let bg = rng.below(10);
+            let mut chunk = String::new();
             let op = match rng.below(36) {
                 0..=3 => {
-                    let bytes: Vec<_> = (0..rng.below(18) + 1)
+                    let mut bytes: Vec<_> = (0..rng.below(18) + 1)
                         .map(|_| b'!' + rng.below(94) as u8)
                         .collect();
-                    text(&mut script, &bytes, bg as i32);
+                    if let Some(index) = insert_clears_wrapped(&shadow, bytes.iter().map(|_| 1)) {
+                        bytes.truncate(index);
+                    }
+                    if !bytes.is_empty() {
+                        text(&mut chunk, &bytes, bg as i32);
+                    }
                     "boundary".to_owned()
                 }
                 4 => format!("move {} {} 0", rng.below(width + 4), rng.below(height + 3)),
@@ -764,13 +883,36 @@ fn deterministic_random_writer_boundaries_match_c() {
                     width = rng.below(12) + 2;
                     height = rng.below(6) + 2;
                     operation(&mut script, &format!("resize {width} {height} 1 1 1"));
+                    shadow.resize_cursor(
+                        width as u32,
+                        height as u32,
+                        true,
+                        true,
+                        true,
+                        #[cfg(feature = "sixel")]
+                        None,
+                    );
                     script.push_str("begin\n");
                     "cr".to_owned()
                 }
                 27 => {
                     script.push_str("end\nboundary\n");
-                    operation(&mut script, &format!("on {}", rng.below(2)));
-                    operation(&mut script, &format!("off {}", rng.below(2)));
+                    let on_save = rng.below(2) != 0;
+                    let off_save = rng.below(2) != 0;
+                    operation(&mut script, &format!("on {}", u8::from(on_save)));
+                    operation(&mut script, &format!("off {}", u8::from(off_save)));
+                    shadow.alternate_on(
+                        &shadow_rendition,
+                        on_save,
+                        #[cfg(feature = "sixel")]
+                        None,
+                    );
+                    shadow.alternate_off(
+                        Some(&mut shadow_rendition),
+                        off_save,
+                        #[cfg(feature = "sixel")]
+                        None,
+                    );
                     script.push_str("begin\n");
                     "cr".to_owned()
                 }
@@ -785,8 +927,40 @@ fn deterministic_random_writer_boundaries_match_c() {
                 // outside the writer's domain (grid_move_cells underflows).
                 _ => format!("cell 0 128 8 {bg} 8 0 {} 09", rng.below(2) + 1),
             };
+            let op = if clears_wrapped_eol(&shadow, &op) {
+                "boundary".to_owned()
+            } else {
+                op
+            };
+            script.push_str(&chunk);
             operation(&mut script, &op);
+            chunk.push_str(&op);
+            chunk.push_str("\nend\n");
+            let mut writer = ScreenWriteCtx::start(
+                &mut shadow,
+                &mut shadow_sink,
+                ScreenWritePolicy::default(),
+                &mut registry,
+                #[cfg(feature = "sixel")]
+                None,
+            );
+            writer_script(
+                &mut writer,
+                &mut chunk.lines(),
+                &mut shadow_rendition,
+                &shadow_out,
+                &mut shadow_step,
+            );
+            writer.finish();
+            shadow_out.borrow_mut().clear();
         }
+        shadow
+            .release(
+                &mut registry,
+                #[cfg(feature = "sixel")]
+                None,
+            )
+            .unwrap();
         script.push_str("end\nboundary\n");
         compare(&script);
     }

@@ -456,6 +456,26 @@ fn clear_lines_and_view_clear_history() {
 }
 
 #[test]
+fn clear_resets_wrapped_when_reaching_end_of_line() {
+    let mut gd = Grid::new(8, 3, 0);
+    text(&mut gd, 0, "abcdefgh");
+    gd.get_line_mut(0).flags.insert(GridLineFlags::WRAPPED);
+    gd.clear(2, 0, 5, 1, Colour::DEFAULT);
+    assert!(gd.get_line(0).flags.contains(GridLineFlags::WRAPPED));
+
+    gd.clear(2, 0, 6, 1, Colour::DEFAULT);
+    assert!(!gd.get_line(0).flags.contains(GridLineFlags::WRAPPED));
+
+    text(&mut gd, 1, "a");
+    assert!(gd.get_line(1).cellsize() < 5);
+    gd.get_line_mut(1).flags.insert(GridLineFlags::WRAPPED);
+    gd.get_line_mut(2).flags.insert(GridLineFlags::WRAPPED);
+    gd.clear(5, 1, 4, 2, Colour::DEFAULT);
+    assert!(!gd.get_line(1).flags.contains(GridLineFlags::WRAPPED));
+    assert!(!gd.get_line(2).flags.contains(GridLineFlags::WRAPPED));
+}
+
+#[test]
 fn string_cells_sgr_and_escapes() {
     let mut gd = Grid::new(10, 1, 0);
     gd.set_cell(

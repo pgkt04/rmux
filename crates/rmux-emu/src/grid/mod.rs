@@ -969,6 +969,9 @@ impl Grid {
         }
         for yy in py..py.wrapping_add(ny) {
             let gl = &mut self.lines[yy as usize];
+            if px.wrapping_add(nx) >= self.sx {
+                gl.flags.remove(GridLineFlags::WRAPPED);
+            }
             let sx = self.sx.min(gl.cellsize());
             let mut ox = nx;
             if bg.is_default() {
