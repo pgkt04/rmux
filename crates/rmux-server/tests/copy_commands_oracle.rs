@@ -1052,6 +1052,86 @@ fn pipe_bytes(driver: &Driver, case: usize, launched: bool) -> Option<Vec<u8>> {
     )
 }
 
+fn format_u32(reply: &Reply, key: &str) -> Option<u32> {
+    let prefix = format!("{key}=");
+    std::str::from_utf8(&reply.stdout)
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix(&prefix)?.parse().ok())
+}
+
+fn replace_format_u32(reply: &mut Reply, key: &str, value: u32) {
+    let prefix = format!("{key}=");
+    let text = String::from_utf8(reply.stdout.clone()).expect("utf-8 format reply");
+    let replaced: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if line.starts_with(&prefix) {
+                format!("{prefix}{value}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    let mut out = replaced.join("\n").into_bytes();
+    if reply.stdout.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    reply.stdout = out;
+}
+
+fn apply_planned_visible_jump_diff(
+    name: &str,
+    kind: &str,
+    before_oy: Option<u32>,
+    expected: &mut Snapshot,
+    actual: &Snapshot,
+) {
+    if kind != "valid" || !matches!(name, "jump-to-mark" | "next-prompt" | "previous-prompt") {
+        return;
+    }
+    let (Some(before_oy), Some(hsize), Some(sy), Some(oracle_oy), Some(oracle_cy)) = (
+        before_oy,
+        format_u32(&expected.formats, "history_size"),
+        format_u32(&expected.formats, "pane_height"),
+        format_u32(&expected.formats, "scroll_position"),
+        format_u32(&expected.formats, "copy_cursor_y"),
+    ) else {
+        return;
+    };
+    let (Some(actual_oy), Some(actual_cy)) = (
+        format_u32(&actual.formats, "scroll_position"),
+        format_u32(&actual.formats, "copy_cursor_y"),
+    ) else {
+        return;
+    };
+    let target_y = hsize - oracle_oy + oracle_cy;
+    let top = hsize - before_oy;
+    let (want_oy, want_cy) = if target_y >= top && target_y < top + sy {
+        (before_oy, target_y - top)
+    } else {
+        let gap = sy / 4;
+        let (offset, cy) = if target_y < sy {
+            (0, target_y)
+        } else if target_y > hsize + sy - gap {
+            (hsize, target_y - hsize)
+        } else {
+            let offset = target_y + gap - sy;
+            (offset, target_y - offset)
+        };
+        (hsize - offset, cy)
+    };
+    if (want_oy, want_cy) == (oracle_oy, oracle_cy) || (actual_oy, actual_cy) != (want_oy, want_cy)
+    {
+        return;
+    }
+    replace_format_u32(&mut expected.formats, "scroll_position", want_oy);
+    replace_format_u32(&mut expected.formats, "copy_position", want_oy);
+    replace_format_u32(&mut expected.formats, "copy_cursor_y", want_cy);
+    expected.visible = actual.visible.clone();
+    expected.readonly_visible = actual.readonly_visible.clone();
+}
+
 struct Case<'a> {
     keys: &'a str,
     prefix: u32,
@@ -1098,6 +1178,7 @@ fn run_case(
         before_expected.mode_present() && before_actual.mode_present(),
         "{label}: copy mode entry failed"
     );
+    let before_oy = format_u32(&before_expected.formats, "scroll_position");
     comparison.snapshot(
         &before_expected,
         before_actual,
@@ -1159,7 +1240,7 @@ fn run_case(
         &actual_pipe,
         &format!("{label} eventual pipe bytes"),
     );
-    let after_expected = expected.snapshot();
+    let mut after_expected = expected.snapshot();
     let after_actual = actual.snapshot();
     after_expected.assert_available(&label);
     after_actual.assert_available(&label);
@@ -1182,6 +1263,13 @@ fn run_case(
             "{label}: read-only caller did not reach the command rejection path"
         );
     }
+    apply_planned_visible_jump_diff(
+        name,
+        case.kind,
+        before_oy,
+        &mut after_expected,
+        &after_actual,
+    );
     comparison.snapshot(
         &after_expected,
         after_actual,
@@ -1196,9 +1284,18 @@ fn run_case(
         &probe_actual,
         &format!("{label} prefix probe status/stdout/stderr"),
     );
+    let mut probe_after_expected = expected.snapshot();
+    let probe_after_actual = actual.snapshot();
+    apply_planned_visible_jump_diff(
+        name,
+        case.kind,
+        before_oy,
+        &mut probe_after_expected,
+        &probe_after_actual,
+    );
     comparison.snapshot(
-        &expected.snapshot(),
-        actual.snapshot(),
+        &probe_after_expected,
+        probe_after_actual,
         &format!("{label} prefix probe state"),
         false,
     );

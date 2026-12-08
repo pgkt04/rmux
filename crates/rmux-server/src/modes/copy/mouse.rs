@@ -230,20 +230,10 @@ pub fn jump_to_mark(server: &mut Server, mode: ModeId) {
     let Some(d) = state::data_mut(server, mode) else {
         return;
     };
-    let old = (d.cx, d.backing_y());
-    d.cx = d.mx;
-    let h = d.backing.screen().grid.hsize();
-    if d.my < h {
-        d.cy = 0;
-        d.oy = h - d.my;
-    } else {
-        d.cy = d.my - h;
-        d.oy = 0;
-    }
-    (d.mx, d.my) = old;
+    let (mx, my) = (d.mx, d.my);
+    (d.mx, d.my) = (d.cx, d.backing_y());
     d.showmark = true;
-    select::update_selection(server, mode, false, false);
-    render::redraw_screen(server, mode);
+    super::search::scroll_to(server, mode, mx, my);
 }
 
 #[cfg(test)]
