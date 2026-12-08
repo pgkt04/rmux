@@ -174,12 +174,13 @@ fn codec_extended_conditions() {
     assert_eq!(back.flags, GridCellFlags(0));
     assert_eq!((back.fg, back.bg), (Colour(C256 | 200), Colour(C256 | 17)));
 
-    // Fresh padding is compact and reads with width 1; a reused extended
-    // slot keeps width 0.
     gd.set_padding(0, 0, Colour(4));
     let p = gd.get_cell(0, 0);
     assert_eq!(p.flags, GridCellFlags::PADDING);
-    assert_eq!((p.data.width, p.data.data[0], p.bg), (1, b'!', Colour(4)));
+    assert_eq!(
+        (p.data.width, p.data.size, p.data.data[0], p.bg),
+        (0, 0, b'!', Colour(4))
+    );
     gd.set_padding(3, 0, Colour::DEFAULT);
     let p = gd.get_cell(3, 0);
     assert_eq!(p.flags, GridCellFlags::PADDING);
@@ -201,6 +202,47 @@ fn codec_extended_conditions() {
     assert!(a.look_equal(&b) && a.cells_equal(&b));
     assert!(!a.cells_equal(&ch("y", 1)));
     assert!(a.look_equal(&ch("y", 1)));
+}
+
+#[test]
+fn compact_padding_cells_have_zero_width() {
+    let mut gd = Grid::new(4, 2, 10);
+    gd.set_cell(0, 0, &ch("中", 2));
+    gd.set_padding(1, 0, Colour(4));
+    gd.set_cell(2, 0, &ch("中", 2));
+    gd.set_padding(3, 0, Colour(C256 | 9));
+
+    assert!(!gd.get_line(0).entries()[1].is_extended());
+    let p1 = gd.get_cell(1, 0);
+    assert_eq!(p1.flags, GridCellFlags::PADDING);
+    assert_eq!(
+        (
+            p1.data.width,
+            p1.data.size,
+            p1.data.have,
+            p1.data.data[0],
+            p1.bg
+        ),
+        (0, 0, 0, b'!', Colour(4))
+    );
+
+    assert!(!gd.get_line(0).entries()[3].is_extended());
+    let p3 = gd.get_cell(3, 0);
+    assert_eq!(p3.flags, GridCellFlags::PADDING);
+    assert_eq!(
+        (
+            p3.data.width,
+            p3.data.size,
+            p3.data.have,
+            p3.data.data[0],
+            p3.bg
+        ),
+        (0, 0, 0, b'!', Colour(C256 | 9))
+    );
+
+    gd.reflow(4);
+    assert_eq!(gd.hsize(), 0);
+    assert_eq!(row(&gd, 0), "中中");
 }
 
 #[test]
@@ -751,12 +793,10 @@ fn reflow_cases_and_metadata() {
     text(&mut gd, 1, "");
     gd.set_cell(2, 0, &ch("x", 1));
     gd.reflow(1);
-    // The compact padding cell (width 1) sets `at = 1` after the oversize
-    // first cell left it at 0, so the split keeps only the wide cell.
     assert_eq!(gd.get_line(0).cellused(), 1);
-    assert_eq!(gd.get_line(1).cellused(), 1);
-    assert_eq!(gd.get_line(2).cellused(), 1);
-    assert_eq!(gd.lines().len(), 4);
+    assert_eq!(gd.get_line(1).cellused(), 2);
+    assert_eq!(gd.get_line(2).cellused(), 0);
+    assert_eq!(gd.lines().len(), 3);
 }
 
 #[test]
