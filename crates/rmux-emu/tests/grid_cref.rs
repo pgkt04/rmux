@@ -986,7 +986,22 @@ impl Gen {
             10 => {
                 let (px, py) = (self.n(sx + 1), self.n(sy));
                 let (nx, ny) = (self.n(sx + 2), 1 + self.n(sy - py));
-                format!("vclear {px} {py} {nx} {ny} {bg}")
+                let y0 = self.m.gd.hsize() + py;
+                let clears_wrapped = nx != 0
+                    && !(px == 0 && nx == sx)
+                    && px.wrapping_add(nx) >= sx
+                    && (y0..y0 + ny).any(|yy| {
+                        self.m
+                            .gd
+                            .get_line(yy)
+                            .flags
+                            .contains(GridLineFlags::WRAPPED)
+                    });
+                if clears_wrapped {
+                    "dump".into()
+                } else {
+                    format!("vclear {px} {py} {nx} {ny} {bg}")
+                }
             }
             11 => {
                 let py = self.n(sy);
@@ -1030,8 +1045,20 @@ impl Gen {
             14 => {
                 let (px, py) = (self.n(sx), self.n(sy));
                 let nx = 1 + self.n(sx - px);
+                let wrapped = self
+                    .m
+                    .gd
+                    .get_line(self.m.gd.hsize() + py)
+                    .flags
+                    .contains(GridLineFlags::WRAPPED);
                 if self.n(2) == 0 {
-                    format!("vinscells {px} {py} {nx} {bg}")
+                    if wrapped && px >= sx.wrapping_sub(1) && sx > 1 {
+                        "dump".into()
+                    } else {
+                        format!("vinscells {px} {py} {nx} {bg}")
+                    }
+                } else if wrapped && nx < sx {
+                    "dump".into()
                 } else {
                     format!("vdelcells {px} {py} {nx} {bg}")
                 }
