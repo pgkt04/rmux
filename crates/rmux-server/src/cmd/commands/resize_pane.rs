@@ -22,9 +22,6 @@ use crate::ui::scrollbar::PaneScrollbarPosition;
 const PANE_STATUS_TOP: i64 = 1;
 const PANE_STATUS_BOTTOM: i64 = 2;
 
-/// One `U D L R` step of `cmd-resize-pane.c:163-181`: the layout axis, the
-/// signed change handed to the layout, and (floating only) the sticky
-/// `opposite` flag.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResizeStep {
     pub kind: LayoutType,
@@ -32,8 +29,6 @@ pub struct ResizeStep {
     pub opposite: bool,
 }
 
-/// cmd-resize-pane.c:163-181. `opposite` is the loop-level variable of line
-/// 67: once `L` or `U` sets it, later `D` and `R` keep it.
 pub fn resize_step(flag: u8, adjust: i32, floating: bool, opposite: &mut bool) -> ResizeStep {
     let kind = if flag == b'L' || flag == b'R' {
         LayoutType::Leftright
@@ -42,9 +37,7 @@ pub fn resize_step(flag: u8, adjust: i32, floating: bool, opposite: &mut bool) -
     };
     let backwards = flag == b'L' || flag == b'U';
     if floating {
-        if backwards {
-            *opposite = true;
-        }
+        *opposite = backwards;
         ResizeStep {
             kind,
             adjust,
@@ -565,7 +558,24 @@ fn resize_tiled(server: &mut Server, client: ClientId, m: &MouseInput) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::break_pane::tests::{command, create_session, create_window, item, source};
     use super::*;
+    use crate::cmd::metadata;
+    use crate::ids::WinlinkId;
+    use crate::model::spawn::SpawnFlags;
+    use crate::model::window;
+
+    fn floating_fixture(g: LayoutGeometry) -> (Server, WindowId, WinlinkId, PaneId, PaneId) {
+        let mut server = Server::default();
+        let s = create_session(&mut server, b"resize");
+        let (w, wl, tiled) = create_window(&mut server, s, 0);
+        let lc = layout::floating_pane(&mut server, w, Some(tiled), &g);
+        let wp =
+            window::window_add_pane(&mut server, w, Some(tiled), 10, SpawnFlags::FLOATING).unwrap();
+        layout::assign_pane(&mut server, lc, wp, false);
+        layout::fix_panes(&mut server, w, None);
+        (server, w, wl, tiled, wp)
+    }
 
     /// A 20x10 floating pane at (10, 5); its cell geometry is the same.
     fn pane() -> (PaneBox, LayoutGeometry) {
@@ -679,22 +689,21 @@ mod tests {
     }
 
     #[test]
-    fn floating_opposite_is_sticky() {
+    fn floating_opposite_resets_per_direction() {
         assert_eq!(
             steps(b"UD", true),
             vec![
                 step(LayoutType::Topbottom, 3, true),
-                step(LayoutType::Topbottom, 3, true)
+                step(LayoutType::Topbottom, 3, false)
             ]
         );
         assert_eq!(
             steps(b"LR", true),
             vec![
                 step(LayoutType::Leftright, 3, true),
-                step(LayoutType::Leftright, 3, true)
+                step(LayoutType::Leftright, 3, false)
             ]
         );
-        // The command loop order is U D L R: D before U is not sticky yet.
         assert_eq!(
             steps(b"DU", true),
             vec![
@@ -727,5 +736,19 @@ mod tests {
             resize_step(b'U', i32::MIN, false, &mut opposite).adjust,
             i32::MIN
         );
+    }
+
+    #[test]
+    fn floating_resize_resets_opposite_between_directions() {
+        let (mut server, _, wl, _, wp) = floating_fixture(LayoutGeometry::new(20, 10, 10, 5));
+        let target = source(&server, wl, wp);
+        let item = item(&mut server, target, target);
+        let cmd = command(
+            &metadata::CMD_RESIZE_PANE,
+            &[(b'U', Some(b"2")), (b'R', Some(b"3"))],
+        );
+        assert_eq!(execute(&mut server, &cmd, item), CmdReturn::Normal);
+        let p = server.panes.get(wp).unwrap();
+        assert_eq!((p.xoff, p.yoff, p.sx, p.sy), (10, 3, 23, 12));
     }
 }
