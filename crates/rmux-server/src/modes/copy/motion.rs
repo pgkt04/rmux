@@ -485,7 +485,7 @@ pub fn cursor_previous_word(server: &mut Server, mode: ModeId, separators: &[u8]
 
 /// `window_copy_cursor_prompt`.
 pub fn cursor_prompt(server: &mut Server, mode: ModeId, down: bool, start_output: bool) {
-    let Some(data) = state::data_mut(server, mode) else {
+    let Some(data) = state::data(server, mode) else {
         return;
     };
     let grid = &data.backing.screen().grid;
@@ -509,16 +509,7 @@ pub fn cursor_prompt(server: &mut Server, mode: ModeId, down: bool, start_output
             break;
         }
     }
-    data.cx = 0;
-    if line > hsize {
-        data.cy = line - hsize;
-        data.oy = 0;
-    } else {
-        data.cy = 0;
-        data.oy = hsize - line;
-    }
-    select::update_selection(server, mode, true, false);
-    render::redraw_screen(server, mode);
+    search::scroll_to(server, mode, 0, line);
 }
 
 /// `window_copy_previous_paragraph`.

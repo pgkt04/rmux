@@ -928,6 +928,42 @@ fn marks_toggles_and_rectangle() {
 }
 
 #[test]
+fn prompt_and_mark_jumps_keep_viewport_for_visible_target() {
+    let lines: Vec<String> = (0..12).map(|i| format!("line {i}")).collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut f = fixture(&refs, 20, 5, 50, false);
+    {
+        let grid = &mut state::data_mut(&mut f.server, f.mode)
+            .unwrap()
+            .backing
+            .screen_mut()
+            .grid;
+        for row in [2, 4, 6] {
+            grid.get_line_mut(row)
+                .flags
+                .insert(GridLineFlags::START_PROMPT);
+        }
+    }
+    f.run(&["history-top"]);
+    f.run_n(2, &["scroll-down"]);
+    assert_eq!(f.cursor().2, 6);
+
+    select::update_cursor(&mut f.server, f.mode, 2, 3);
+    f.run(&["previous-prompt"]);
+    assert_eq!(f.cursor(), (0, 2, 6));
+
+    f.run(&["next-prompt"]);
+    assert_eq!(f.cursor(), (0, 4, 6));
+
+    select::update_cursor(&mut f.server, f.mode, 3, 1);
+    f.run(&["set-mark"]);
+    select::update_cursor(&mut f.server, f.mode, 1, 3);
+    f.run(&["jump-to-mark"]);
+    assert_eq!(f.cursor(), (3, 1, 6));
+    assert_eq!((f.data().mx, f.data().my), (1, 5));
+}
+
+#[test]
 fn paragraph_and_bracket_motion() {
     let mut f = fixture(&["one", "two", "", "three", "(a [b] c)"], 20, 6, 50, false);
     f.run(&["history-top"]);
