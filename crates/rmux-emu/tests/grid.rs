@@ -999,6 +999,48 @@ fn view_formulas_and_wrapping_arithmetic() {
 }
 
 #[test]
+fn scroll_one_row_region_clears_row_and_previous_wrap() {
+    let mut gd = Grid::new(4, 1, 0);
+    text(&mut gd, 0, "abcd");
+    gd.view_scroll_region_up(0, 0, Colour(2));
+    assert_eq!(row(&gd, 0), "");
+    assert_eq!(gd.view_get_cell(0, 0).bg, Colour(2));
+
+    let mut gd = Grid::new(4, 3, 0);
+    text(&mut gd, 0, "a");
+    text(&mut gd, 1, "b");
+    text(&mut gd, 2, "c");
+    gd.get_line_mut(0).flags.insert(GridLineFlags::WRAPPED);
+    gd.view_scroll_region_up(1, 1, Colour(3));
+    assert_eq!(
+        (row(&gd, 0), row(&gd, 1), row(&gd, 2)),
+        ("a".into(), "".into(), "c".into())
+    );
+    assert_eq!(gd.view_get_cell(0, 1).bg, Colour(3));
+    assert!(!gd.get_line(0).flags.contains(GridLineFlags::WRAPPED));
+
+    text(&mut gd, 1, "b");
+    gd.get_line_mut(0).flags.insert(GridLineFlags::WRAPPED);
+    gd.view_scroll_region_down(1, 1, Colour(4));
+    assert_eq!(
+        (row(&gd, 0), row(&gd, 1), row(&gd, 2)),
+        ("a".into(), "".into(), "c".into())
+    );
+    assert_eq!(gd.view_get_cell(0, 1).bg, Colour(4));
+    assert!(!gd.get_line(0).flags.contains(GridLineFlags::WRAPPED));
+
+    let mut gd = Grid::new(4, 2, 5);
+    text(&mut gd, 0, "h");
+    gd.scroll_history(Colour::DEFAULT);
+    gd.get_line_mut(0).flags.insert(GridLineFlags::WRAPPED);
+    text(&mut gd, 1, "v");
+    gd.view_scroll_region_down(0, 0, Colour(5));
+    assert_eq!(row(&gd, 1), "");
+    assert_eq!(gd.view_get_cell(0, 0).bg, Colour(5));
+    assert!(!gd.get_line(0).flags.contains(GridLineFlags::WRAPPED));
+}
+
+#[test]
 fn names_match_c_text() {
     assert_eq!(line_flags_string(GridLineFlags(0)), "NONE");
     assert_eq!(

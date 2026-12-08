@@ -19,7 +19,7 @@
 //! unsigned arithmetic exactly as the C code; callers (screen-write) must
 //! supply regions and counts inside the visible area.
 
-use super::{Grid, GridStringFlags, StringCellsCtx};
+use super::{Grid, GridLineFlags, GridStringFlags, StringCellsCtx};
 use crate::cell::GridCell;
 use crate::colour::Colour;
 
@@ -80,8 +80,19 @@ impl Grid {
         self.clear(px, y, nx, ny, bg);
     }
 
+    fn view_discard_line(&mut self, py: u32, bg: Colour) {
+        self.free_lines(py, 1);
+        self.empty_line(py, bg);
+        if py != 0 {
+            self.lines[py as usize - 1]
+                .flags
+                .remove(GridLineFlags::WRAPPED);
+        }
+    }
+
     /// `grid_view_scroll_region_up` (`grid-view.c:105-123`).
     pub fn view_scroll_region_up(&mut self, rupper: u32, rlower: u32, bg: Colour) {
+        let n = rlower.wrapping_sub(rupper);
         if self.flags.intersects(super::GridFlags::HISTORY) {
             self.collect_history(false);
             if rupper == 0 && rlower == self.sy().wrapping_sub(1) {
@@ -91,17 +102,27 @@ impl Grid {
                 self.scroll_history_region(u, l, bg);
             }
         } else {
-            let (u, l) = (self.view_y(rupper), self.view_y(rlower));
+            let u = self.view_y(rupper);
+            if n == 0 {
+                self.view_discard_line(u, bg);
+                return;
+            }
             self.remove_surface_anchors_in(u as usize..u as usize + 1);
-            self.move_lines(u, u.wrapping_add(1), l.wrapping_sub(u), bg);
+            self.move_lines(u, u.wrapping_add(1), n, bg);
         }
     }
 
     /// `grid_view_scroll_region_down` (`grid-view.c:126-134`).
     pub fn view_scroll_region_down(&mut self, rupper: u32, rlower: u32, bg: Colour) {
-        let (u, l) = (self.view_y(rupper), self.view_y(rlower));
+        let n = rlower.wrapping_sub(rupper);
+        let u = self.view_y(rupper);
+        if n == 0 {
+            self.view_discard_line(u, bg);
+            return;
+        }
+        let l = self.view_y(rlower);
         self.remove_surface_anchors_in(l as usize..l as usize + 1);
-        self.move_lines(u.wrapping_add(1), u, l.wrapping_sub(u), bg);
+        self.move_lines(u.wrapping_add(1), u, n, bg);
     }
 
     /// `grid_view_insert_lines` (`grid-view.c:137-146`).
