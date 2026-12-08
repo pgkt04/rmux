@@ -382,7 +382,6 @@ impl Tty {
                 c -= 82;
             }
             self.putcode_i(state, C::Setulc1, c & !(ColourFlags::_256.bits() as i32));
-            return; // Pinned C leaves the underline cache unchanged on this path.
         } else {
             let c = gc.us.0 & 0xffffff;
             if self.term().has(C::Setulc) {
