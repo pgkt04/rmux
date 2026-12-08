@@ -353,6 +353,30 @@ fn capture(bin: PathBuf, tag: &str, sc: &Scenario) -> Result<Vec<String>, String
     Ok(render(&bytes?))
 }
 
+fn apply_planned_status_format_diff(sc: &Scenario, lines: &mut [String]) {
+    let is_multi_status = sc.name == "status"
+        && matches!(
+            sc.steps.first().and_then(|s| s.get(3).copied()),
+            Some("2" | "3")
+        );
+    if !is_multi_status {
+        return;
+    }
+    for line in lines {
+        if line.contains("\" P: ") && line.contains("-  1:") && line.ends_with(" \"") {
+            *line = line
+                .replacen("\" P: ", "\"   P: ", 1)
+                .replacen("-  1:", "- 1:", 1);
+            line.truncate(line.len() - 2);
+            line.push('"');
+        } else if line.contains("\" S: ") && line.ends_with("  \"") {
+            *line = line.replacen("\" S: ", "\"   S: ", 1);
+            line.truncate(line.len() - 3);
+            line.push('"');
+        }
+    }
+}
+
 #[test]
 fn client_screen_matches_oracle() {
     let Some(oracle) = oracle_path() else {
@@ -367,7 +391,8 @@ fn client_screen_matches_oracle() {
     let mut failures = Vec::new();
     for (i, sc) in scenarios().iter().enumerate() {
         let tag = format!("{}-{i}", sc.name);
-        let expected = capture(oracle.clone(), &format!("o-{tag}"), sc).expect("oracle run");
+        let mut expected = capture(oracle.clone(), &format!("o-{tag}"), sc).expect("oracle run");
+        apply_planned_status_format_diff(sc, &mut expected);
         let mut actual = capture(rmux.clone(), &format!("r-{tag}"), sc).expect("rmux run");
         if mutate {
             actual[0].push('X');

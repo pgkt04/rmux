@@ -266,9 +266,67 @@ fn configured_fixture() -> String {
         )
 }
 
+const PINNED_STATUS_FORMAT2: &[u8] = b"#[align=left]#{R: ,#{n:#{session_name}}}P: #[norange default]#[list=on align=#{status-justify}]#[list=left-marker]<#[list=right-marker]>#[list=on]#{P:#[range=pane|#{pane_id} #{E:pane-status-style}]#[push-default]#{T:window-pane-status-format}#[pop-default]#[norange list=on default]  ,#[range=pane|#{pane_id} list=focus #{?#{!=:#{E:pane-status-current-style},default},#{E:pane-status-current-style},#{E:pane-status-style}}]#[push-default]#{T:window-pane-current-status-format}#[pop-default]#[norange list=on default] }";
+const PINNED_STATUS_FORMAT3: &[u8] = b"#[align=left]#{R: ,#{n:#{session_name}}}S: #[norange default]#[list=on align=#{status-justify}]#[list=left-marker]<#[list=right-marker]>#[list=on]#{S:#[range=session|#{session_id} #{E:session-status-style}]#[push-default]#S#{q/h:session_alert}#[pop-default]#[norange list=on default]  ,#[range=session|#{session_id} list=focus #{?#{!=:#{E:session-status-current-style},default},#{E:session-status-current-style},#{E:session-status-style}}]#[push-default]#S*#{q/h:session_alert}#[pop-default]#[norange list=on default] }";
+
+fn upstream_status_format2() -> String {
+    let s = std::str::from_utf8(PINNED_STATUS_FORMAT2).unwrap();
+    let sep = "#[norange list=on default]#{?loop_last_flag,,#{E:window-status-separator}}";
+    s.replacen(
+        "#{R: ,#{n:#{session_name}}}P: ",
+        "#{R: ,#{e|-:#{w;T;=/#{status-left-length}:status-left},3}}P: ",
+        1,
+    )
+    .replacen("#[norange list=on default]  ,", &format!("{sep},"), 1)
+    .replacen("#[norange list=on default] }", &format!("{sep}}}"), 1)
+}
+
+fn upstream_status_format3() -> String {
+    std::str::from_utf8(PINNED_STATUS_FORMAT3)
+        .unwrap()
+        .replacen(
+            "#{R: ,#{n:#{session_name}}}S: ",
+            "#{R: ,#{e|-:#{w;T;=/#{status-left-length}:status-left},3}}S: ",
+            1,
+        )
+}
+
+fn apply_planned_table_diffs(s: String) -> String {
+    let f2_old = std::str::from_utf8(PINNED_STATUS_FORMAT2).unwrap();
+    let f2_new = upstream_status_format2();
+    let f3_old = std::str::from_utf8(PINNED_STATUS_FORMAT3).unwrap();
+    let f3_new = upstream_status_format3();
+    s.replace(
+        &format!("default_arr[1]={f2_old}\n"),
+        &format!("default_arr[1]={f2_new}\n"),
+    )
+    .replace(
+        &format!("default_arr[2]={f3_old}\n"),
+        &format!("default_arr[2]={f3_new}\n"),
+    )
+}
+
+fn apply_planned_show_option_diff(line: String) -> String {
+    let escaped =
+        |raw: &[u8]| String::from_utf8_lossy(&crate::cmd::arguments::escape(raw)).into_owned();
+    if line == format!("status-format[1] {}", escaped(PINNED_STATUS_FORMAT2)) {
+        return format!(
+            "status-format[1] {}",
+            escaped(upstream_status_format2().as_bytes())
+        );
+    }
+    if line == format!("status-format[2] {}", escaped(PINNED_STATUS_FORMAT3)) {
+        return format!(
+            "status-format[2] {}",
+            escaped(upstream_status_format3().as_bytes())
+        );
+    }
+    line
+}
+
 #[test]
 fn table_matches_saved_c_dump() {
-    let fixture = configured_fixture();
+    let fixture = apply_planned_table_diffs(configured_fixture());
     let dump = dump_table();
     if fixture != dump {
         let f: Vec<&str> = fixture.lines().collect();
@@ -353,7 +411,7 @@ fn table_matches_fresh_c_dump() {
     let _ = std::fs::remove_dir_all(&dir);
     let fresh = String::from_utf8(out.stdout).unwrap();
     assert_eq!(fresh, configured_fixture(), "fixture is stale");
-    assert_eq!(fresh, dump_table());
+    assert_eq!(apply_planned_table_diffs(fresh), dump_table());
 }
 
 #[test]
@@ -424,6 +482,129 @@ fn table_invariants() {
         search(b"default-size").unwrap().pattern,
         Some(&b"[0-9]*x[0-9]*"[..])
     );
+}
+
+#[test]
+fn status_format_second_and_third_match_left_width_and_separator() {
+    use crate::format::{FormatContext, FormatFlags, FormatTree, draw};
+    use crate::model::{Server, Winlink, WinlinkFlags, session, spawn::SpawnFlags, window};
+    use rmux_emu::cell::DEFAULT_CELL;
+    use rmux_emu::screen::write::{ScreenOnlySink, ScreenWriteCtx, ScreenWritePolicy};
+    use rmux_emu::screen::{Screen, ScreenResetPolicy};
+
+    let mut srv = Server::new();
+    let mut parser = StubParser::default();
+    srv.options.load_defaults(&mut parser);
+
+    let global_s = srv.options.global_s;
+    let sid = session::session_create(
+        &mut srv,
+        session::SessionCreate {
+            prefix: None,
+            name: Some(b"s".to_vec()),
+            cwd: b"/tmp".to_vec(),
+            environment: super::environment::Environment::default(),
+            options: global_s,
+            termios: None,
+        },
+    );
+    let wid = window::window_create(&mut srv, 80, 24, 0, 0).unwrap();
+    let p0 = window::window_add_pane(&mut srv, wid, None, 10, SpawnFlags::default()).unwrap();
+    let p1 = window::window_add_pane(&mut srv, wid, Some(p0), 10, SpawnFlags::default()).unwrap();
+    window::window_set_active_pane(&mut srv, wid, p0, false).unwrap();
+    let wl = srv
+        .winlinks
+        .insert(Winlink {
+            index: 0,
+            session: sid,
+            window: wid,
+            flags: WinlinkFlags(0),
+        })
+        .unwrap();
+    let s = srv.sessions.get_mut(sid).unwrap();
+    s.windows.insert(0, wl);
+    s.current = Some(wl);
+    let so = s.options;
+    let wo = srv.windows.get(wid).unwrap().options;
+
+    srv.options
+        .set_string(so, b"status-left", false, b"#[fg=red][custom]", &mut parser);
+    srv.options
+        .set_number(so, b"status-left-length", 8, &mut parser);
+    srv.options
+        .set_string(wo, b"window-status-separator", false, b"|", &mut parser);
+    srv.options
+        .set_string(wo, b"window-pane-status-format", false, b"#P", &mut parser);
+    srv.options.set_string(
+        wo,
+        b"window-pane-current-status-format",
+        false,
+        b"#P*",
+        &mut parser,
+    );
+
+    let render = |srv: &mut Server, template: &[u8]| -> String {
+        let pane = srv.windows.get(wid).and_then(|w| w.active);
+        let mut ft = FormatTree::create(None, None, 0, FormatFlags::STATUS, srv);
+        ft.defaults(
+            srv,
+            FormatContext {
+                session: Some(sid),
+                winlink: Some(wl),
+                window: Some(wid),
+                pane,
+                ..FormatContext::default()
+            },
+        );
+        let expanded = ft.expand_time(srv, template);
+        ft.release(srv);
+        let mut registry = HyperlinkRegistry::new();
+        let mut screen =
+            Screen::new(20, 1, 0, ScreenResetPolicy::default(), &mut registry).unwrap();
+        let mut sink = ScreenOnlySink;
+        {
+            let mut ctx = ScreenWriteCtx::start(
+                &mut screen,
+                &mut sink,
+                ScreenWritePolicy::default(),
+                &mut registry,
+                #[cfg(feature = "sixel")]
+                None,
+            );
+            draw::draw(&mut ctx, &DEFAULT_CELL, 20, &expanded, None, false);
+            ctx.finish();
+        }
+        let mut text = String::new();
+        for x in 0..20 {
+            let cell = screen.grid.view_get_cell(x, 0);
+            text.push_str(std::str::from_utf8(cell.data.bytes()).unwrap());
+        }
+        screen
+            .release(
+                &mut registry,
+                #[cfg(feature = "sixel")]
+                None,
+            )
+            .unwrap();
+        text.trim_end().to_owned()
+    };
+
+    assert_eq!(
+        render(&mut srv, super::table::STATUS_FORMAT2),
+        "     P: 0*|1"
+    );
+    assert_eq!(render(&mut srv, super::table::STATUS_FORMAT3), "     S: s");
+
+    window::window_set_active_pane(&mut srv, wid, p1, false).unwrap();
+    assert_eq!(
+        render(&mut srv, super::table::STATUS_FORMAT2),
+        "     P: 0|1*"
+    );
+
+    srv.options
+        .set_number(so, b"status-left-length", 5, &mut parser);
+    assert_eq!(render(&mut srv, super::table::STATUS_FORMAT2), "  P: 0|1*");
+    assert_eq!(render(&mut srv, super::table::STATUS_FORMAT3), "  S: s");
 }
 
 #[test]
@@ -637,7 +818,11 @@ fn show_options_defaults_match_oracle() {
         ("-pAH", pane, OptionsScope::PANE, true, true),
     ];
     for (flags, oo, scope, all, hooks) in cases {
-        let expected = oracle.run(&["show-options", flags]);
+        let expected: Vec<String> = oracle
+            .run(&["show-options", flags])
+            .into_iter()
+            .map(apply_planned_show_option_diff)
+            .collect();
         let actual = render_show_all(&store, *oo, *scope, *all, *hooks);
         assert_eq!(actual, expected, "show-options {flags}");
     }
@@ -651,7 +836,13 @@ fn show_options_defaults_match_oracle() {
         } else {
             ("-gwv", store.global_w)
         };
-        let expected = oracle.run(&["show-options", flags, oe.name_str()]);
+        let mut expected = oracle.run(&["show-options", flags, oe.name_str()]);
+        if oe.name == b"status-format" {
+            assert_eq!(expected[1].as_bytes(), PINNED_STATUS_FORMAT2);
+            assert_eq!(expected[2].as_bytes(), PINNED_STATUS_FORMAT3);
+            expected[1] = upstream_status_format2();
+            expected[2] = upstream_status_format3();
+        }
         let o = store.get_only(oo, oe.name).unwrap();
         let mut actual = Vec::new();
         if o.is_array() {
