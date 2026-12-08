@@ -1411,9 +1411,12 @@ pub(crate) fn pane_key_len(
     server: &mut Server,
     id: PaneId,
     key: KeyCode,
-    mouse: Option<&MouseEvent>,
+    mouse: Option<&crate::client::ResolvedMouseEvent>,
     policy: &KeyPolicy,
 ) -> usize {
+    let position = mouse
+        .filter(|_| key.is_mouse())
+        .map(|m| (m, crate::modes::tree::mouse_at(server, id, m)));
     let Some(p) = server.panes.get_mut(id) else {
         return 0;
     };
@@ -1421,11 +1424,9 @@ pub(crate) fn pane_key_len(
         return 0;
     }
     let start = p.output.len();
-    if let Some(mouse) = mouse.filter(|_| key.is_mouse()) {
-        let x = mouse.x.wrapping_sub(p.xoff as u32);
-        let y = mouse.y.wrapping_sub(p.yoff as u32);
-        if x < p.sx && y < p.sy {
-            if let Some(bytes) = encode_mouse(p.base.mode, mouse, x, y) {
+    if let Some((mouse, position)) = position {
+        if let Some((x, y)) = position {
+            if let Some(bytes) = encode_mouse(p.base.mode, &mouse.event, x, y) {
                 return bytes.as_ref().len();
             }
         }
