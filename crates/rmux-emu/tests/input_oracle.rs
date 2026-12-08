@@ -152,7 +152,7 @@ fn corpus() -> Vec<Stream> {
             b"\xe6\x97\xa5\x1b[3b\n",
             b"x\x1b[?9999z\x1b[3b\n",
             b"\x1b[5by\x1b[2A\x1b[3b\n",
-            b"\x1b[78Gz\x1b[10b",
+            b"\x1b[?7l\x1b[78Gz\x1b[10b\x1b[?7h",
         ]),
     );
     add(
