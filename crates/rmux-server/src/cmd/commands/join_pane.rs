@@ -502,7 +502,9 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
     };
     layout::close_pane(server, src_wp);
     crate::client::mouse::remove_pane(server, src_wp);
-    let _ = window::window_lost_pane(server, src_w, src_wp);
+    if src_w != dst_w {
+        let _ = window::window_lost_pane(server, src_w, src_wp);
+    }
     let source = server.windows.get_mut(src_w).expect("source window");
     source.panes.retain(|p| *p != src_wp);
     source.z_order.retain(|p| *p != src_wp);
@@ -823,6 +825,21 @@ mod tests {
         assert_eq!(server.windows.get(w).unwrap().panes, [b, a]);
         let queued = server.queue.items.get(item).unwrap();
         assert_eq!(server.queue.states.get(queued.state).unwrap().current, src);
+    }
+
+    #[test]
+    fn same_window_join_preserves_active_pane() {
+        let mut server = Server::default();
+        let s = create_session(&mut server, b"active");
+        let (w, wl, a) = create_window(&mut server, s, 0);
+        let b = split(&mut server, w, a);
+        window::window_set_active_pane(&mut server, w, a, false).unwrap();
+        let src = source(&server, wl, a);
+        let dst = source(&server, wl, b);
+        let item = item(&mut server, src, dst);
+        let command = command(&metadata::CMD_JOIN_PANE, &[(b'd', None)]);
+        assert_eq!(execute(&mut server, &command, item), CmdReturn::Normal);
+        assert_eq!(server.windows.get(w).unwrap().active, Some(a));
     }
 
     #[test]
