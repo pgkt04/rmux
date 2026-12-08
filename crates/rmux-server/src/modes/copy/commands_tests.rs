@@ -338,6 +338,29 @@ fn vi_limits_differ_from_emacs() {
 }
 
 #[test]
+fn vertical_motion_remembers_the_column_within_vi_limits() {
+    let mut f = fixture(&["abcdef", "ab", "abcdef"], 10, 4, 50, true);
+    f.run(&["history-top"]);
+    f.run_n(3, &["cursor-right"]);
+    f.run(&["cursor-down"]);
+    assert_eq!(f.cursor(), (1, 1, 0), "vi stops on the last character");
+    f.run(&["cursor-down"]);
+    assert_eq!(f.cursor(), (3, 2, 0));
+}
+
+#[test]
+fn vertical_motion_follows_line_ends_after_end_of_line() {
+    let mut f = fixture(&["abcdef", "abcdefgh", "abcdefghij"], 12, 4, 50, false);
+    f.run(&["history-top"]);
+    f.run(&["cursor-right"]);
+    f.run(&["cursor-down"]);
+    f.run(&["end-of-line"]);
+    assert_eq!(f.cursor(), (8, 1, 0));
+    f.run(&["cursor-down"]);
+    assert_eq!(f.cursor(), (10, 2, 0), "the next row follows its line end");
+}
+
+#[test]
 fn top_middle_bottom_line_and_centre() {
     let mut f = fixture(&["a", "b", "c", "d"], 10, 5, 50, false);
     f.run(&["top-line"]);
