@@ -767,43 +767,51 @@ fn collection_transaction_splits_keep_the_same_grid() {
     }
 }
 
-fn insert_clears_wrapped(screen: &Screen, widths: impl IntoIterator<Item = u32>) -> Option<usize> {
+fn insert_write_differs(screen: &Screen, widths: impl IntoIterator<Item = u32>) -> Option<usize> {
     if !screen.mode.contains(ScreenMode::INSERT) {
         return None;
     }
     let sx = screen.grid.sx();
-    let sy = screen.grid.sy();
     let wrap = screen.mode.contains(ScreenMode::WRAP);
-    let flagged = |y: u32| {
-        screen
-            .grid
-            .get_line(screen.grid.hsize() + y)
-            .flags
-            .contains(GridLineFlags::WRAPPED)
+    let wrapped = screen
+        .grid
+        .get_line(screen.grid.hsize() + screen.cy)
+        .flags
+        .contains(GridLineFlags::WRAPPED);
+    let padding = |x: u32| {
+        x < sx
+            && screen
+                .grid
+                .view_get_cell(x, screen.cy)
+                .flags
+                .contains(GridCellFlags::PADDING)
     };
-    let (mut cx, mut cy) = (screen.cx, screen.cy);
-    let mut wrapped = flagged(cy);
+    let start = screen.cx;
+    let mut cx = start;
+    let mut inserted = 0;
     for (index, width) in widths.into_iter().enumerate() {
         if width == 0 || width > sx || (!wrap && width > 1 && cx != sx && cx > sx - width) {
             continue;
         }
         if wrap && cx > sx - width {
-            cx = 0;
-            if cy == screen.rlower {
-                wrapped = false;
-            } else if cy < sy - 1 {
-                cy += 1;
-                wrapped = flagged(cy);
-            } else {
-                wrapped = true;
-            }
+            return Some(index);
         }
         if cx > sx - width {
             continue;
         }
-        if wrapped && cx + width >= sx && (cx > 0 || width < sx) {
+        let cut = |x: u32| {
+            if x < start {
+                padding(x)
+            } else if x < start + inserted {
+                false
+            } else {
+                padding(x - inserted)
+            }
+        };
+        if cut(cx) || cut(sx - width) || (cx == 0 && width == sx) || (wrapped && cx + width >= sx) {
             return Some(index);
         }
+        inserted += width;
         cx = if wrap {
             cx + width
         } else {
@@ -811,6 +819,17 @@ fn insert_clears_wrapped(screen: &Screen, widths: impl IntoIterator<Item = u32>)
         };
     }
     None
+}
+
+fn cell_write_differs(screen: &Screen, op: &str) -> bool {
+    let mut parts = op.split_whitespace();
+    if parts.next() != Some("cell") {
+        return false;
+    }
+    let width = parts.nth(6).unwrap().parse().unwrap();
+    let nowrap = !screen.mode.contains(ScreenMode::WRAP);
+    insert_write_differs(screen, [width]).is_some()
+        || (nowrap && width == 2 && screen.grid.sx() == 2 && screen.cx == 0)
 }
 
 fn insert_clear_matches(gl: &GridLine, sx: u32, px: u32, nx: u32, bg: Colour) -> bool {
@@ -875,10 +894,6 @@ fn clear_padding_differs(screen: &Screen, op: &str) -> bool {
 fn clears_wrapped_eol(screen: &Screen, op: &str) -> bool {
     let mut parts = op.split_whitespace();
     let name = parts.next();
-    if name == Some("cell") {
-        let width = parts.nth(6).unwrap().parse().unwrap();
-        return insert_clears_wrapped(screen, [width]).is_some();
-    }
     let sx = screen.grid.sx();
     let cx = screen.cx;
     let line = screen.grid.get_line(screen.grid.hsize() + screen.cy);
@@ -960,7 +975,7 @@ fn deterministic_random_writer_boundaries_match_c() {
                     let mut bytes: Vec<_> = (0..rng.below(18) + 1)
                         .map(|_| b'!' + rng.below(94) as u8)
                         .collect();
-                    if let Some(index) = insert_clears_wrapped(&shadow, bytes.iter().map(|_| 1)) {
+                    if let Some(index) = insert_write_differs(&shadow, bytes.iter().map(|_| 1)) {
                         bytes.truncate(index);
                     }
                     if !bytes.is_empty() {
@@ -991,7 +1006,7 @@ fn deterministic_random_writer_boundaries_match_c() {
                 24 => format!("region {} {}", rng.below(height + 2), rng.below(height + 2)),
                 25 => format!("cell {}", cell_spec(2, "界".as_bytes(), bg as i32)),
                 26 => {
-                    let next_width = (rng.below(12) + 2).max(3);
+                    let next_width = rng.below(12) + 2;
                     let next_height = rng.below(6) + 2;
                     if next_width != width
                         && compact_padding_reflow_diverges(&shadow.grid, next_width as u32)
@@ -1039,10 +1054,7 @@ fn deterministic_random_writer_boundaries_match_c() {
                 28 => format!("el {bg}"),
                 29 => format!("ed2 {bg}"),
                 30 => "align".to_owned(),
-                31 => {
-                    let _ = rng.below(2);
-                    "clearmode 2".to_owned()
-                }
+                31 => format!("{} 2", ["setmode", "clearmode"][rng.below(2) as usize]),
                 32 => format!("{} 16", ["setmode", "clearmode"][rng.below(2) as usize]),
                 33 => format!("cell {}", cell_spec(0, "\u{301}".as_bytes(), bg as i32)),
                 34 => format!("cell {}", cell_spec(1, b"\t", bg as i32)),
@@ -1053,6 +1065,7 @@ fn deterministic_random_writer_boundaries_match_c() {
             let op = if clears_wrapped_eol(&shadow, &op)
                 || clear_padding_differs(&shadow, &op)
                 || line_edit_outside_region(&shadow, &op)
+                || cell_write_differs(&shadow, &op)
             {
                 "boundary".to_owned()
             } else {
