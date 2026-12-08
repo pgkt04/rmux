@@ -495,6 +495,62 @@ fn clamp_area_keeps_rows_below_top_status_lines() {
     assert_eq!((bottom.y, bottom.height), (9, 3));
 }
 #[test]
+fn clamp_both_sides_subtracts_pane_offset() {
+    let mut registry = HyperlinkRegistry::default();
+    let s = Screen::new(80, 24, 0, ScreenResetPolicy::default(), &mut registry).unwrap();
+    let mut ctx = TtyCtx {
+        s: &s,
+        cell: &DEFAULT_CELL,
+        flags: TtyCtxFlags::WINDOW_BIGGER,
+        data: TtyCommandData::Count(0),
+        ocx: 0,
+        ocy: 0,
+        orupper: 0,
+        orlower: 23,
+        xoff: 5,
+        yoff: 0,
+        rxoff: 5,
+        ryoff: 0,
+        sx: 80,
+        sy: 24,
+        bg: 8,
+        defaults: DEFAULT_CELL,
+        style_ctx: TtyStyleCtx::default(),
+        wox: 20,
+        woy: 0,
+        wsx: 40,
+        wsy: 10,
+    };
+    assert_eq!(
+        clamp_line(&ctx, 3, 0, 60),
+        Some(ClampedLine {
+            skip: 12,
+            x: 0,
+            width: 40,
+            y: 0,
+        })
+    );
+    assert_eq!(clamp_axis(8, 8, 60, 20, 40, false), (12, 0, 40));
+    #[cfg(feature = "sixel")]
+    {
+        let area = clamp_area(&ctx, 3, 0, 60, 4).unwrap();
+        assert_eq!((area.skip_x, area.x, area.width), (12, 0, 40));
+    }
+    ctx.xoff = -4;
+    ctx.rxoff = -4;
+    ctx.flags = TtyCtxFlags(0);
+    ctx.wox = 0;
+    assert_eq!(
+        clamp_line(&ctx, 0, 0, 50),
+        Some(ClampedLine {
+            skip: 4,
+            x: 0,
+            width: 40,
+            y: 0,
+        })
+    );
+}
+#[test]
 #[should_panic(expected = "clamp result")]
 fn clamp_invariant_failure_is_not_skipped() {
     clamp_axis(0, 100, 5, 2, 40, true);
