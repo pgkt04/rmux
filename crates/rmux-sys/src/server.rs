@@ -970,7 +970,7 @@ pub fn spawn_pipe_child(
             if libc::setpgid(0, 0) == -1 {
                 libc::_exit(1);
             }
-            let null = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY);
+            let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
             if null == -1 {
                 libc::_exit(1);
             }
@@ -1435,5 +1435,17 @@ mod tests {
             crate::proc::exit_code(crate::proc::wait_process(pid, false).unwrap().unwrap()),
             0
         );
+    }
+    #[test]
+    fn pane_pipe_input_only_stdin_is_readable() {
+        let (fd, pid) = spawn_pipe_child(b"cat && printf eof", true, false).unwrap();
+        crate::fd::set_blocking(fd.as_fd(), true);
+        let mut stream = UnixStream::from(fd);
+        let mut output = Vec::new();
+        stream.read_to_end(&mut output).unwrap();
+        let status =
+            crate::proc::exit_code(crate::proc::wait_process(pid, false).unwrap().unwrap());
+        assert_eq!(status, 0);
+        assert_eq!(output, b"eof");
     }
 }
