@@ -711,6 +711,28 @@ fn draw_line_default_style_resolves_screen_hyperlinks() {
     );
 }
 
+#[test]
+fn draw_line_flushes_background_before_clearing_past_line_end() {
+    let mut state = TparmState::default();
+    let mut tty = fixture(20, 6, &mut state);
+    let mut registry = HyperlinkRegistry::default();
+    let mut screen = Screen::new(20, 6, 0, ScreenResetPolicy::default(), &mut registry).unwrap();
+    let mut red = DEFAULT_CELL;
+    red.bg = Colour(1);
+    for x in 0..5 {
+        screen.grid.view_set_cell(x, 0, &red);
+    }
+    assert_eq!(screen.grid.get_line(0).cellsize(), 5);
+    tty.out.clear();
+    tty.draw_line(&mut state, &registry, &screen, 0, 0, 20, 0, 0, None);
+    let output: Vec<u8> = tty.out.iter().copied().collect();
+    let text = String::from_utf8_lossy(&output);
+    assert!(
+        text.contains("\x1b[41m\x1b[1;1H     \x1b[49m \x1b[K"),
+        "expected red spaces flushed before default clear, got {text:?}"
+    );
+}
+
 #[cfg(feature = "sixel")]
 #[path = "image_tests.rs"]
 mod image_tests;

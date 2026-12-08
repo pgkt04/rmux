@@ -222,7 +222,12 @@ impl Tty {
             } else {
                 assert!(i < nx, "position {i} exceeds width {nx}");
                 let (gc, empty) = if px >= ex || i >= ex - px {
-                    (DEFAULT_CELL, nx - i)
+                    let empty = if DEFAULT_CELL.bg != last.bg {
+                        0
+                    } else {
+                        nx - i
+                    };
+                    (DEFAULT_CELL, empty)
                 } else {
                     let gc = s.grid.view_get_cell(px + i, py);
                     let empty = get_empty(&gc, &last, nx - i);
