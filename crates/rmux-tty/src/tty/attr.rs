@@ -106,6 +106,7 @@ impl Tty {
         self.check_fg(palette, &mut adjusted);
         self.check_bg(palette, &mut adjusted);
         self.check_us(palette, &mut adjusted);
+        self.check_ncv(&mut adjusted);
         if (self.cell.attr & !adjusted.attr).bits() != 0
             || self.cell.us != adjusted.us && adjusted.us == Colour(0)
         {
@@ -274,6 +275,36 @@ impl Tty {
         gc.us = self.map_theme_colour(gc.us);
         if !self.term().has(C::Setulc1) {
             gc.us = gc.us.force_rgb().unwrap_or(Colour::DEFAULT);
+        }
+    }
+    fn check_ncv(&self, gc: &mut GridCell) {
+        if gc.fg.is_default() && gc.bg.is_default() {
+            return;
+        }
+        let n = self.term().number(C::Ncv);
+        if n & 2 != 0 {
+            gc.attr.remove(A::ALL_UNDERSCORE);
+        }
+        if n & 4 != 0 {
+            gc.attr.remove(A::REVERSE);
+        }
+        if n & 8 != 0 {
+            gc.attr.remove(A::BLINK);
+        }
+        if n & 16 != 0 {
+            gc.attr.remove(A::DIM);
+        }
+        if n & 32 != 0 {
+            gc.attr.remove(A::BRIGHT);
+        }
+        if n & 64 != 0 {
+            gc.attr.remove(A::HIDDEN);
+        }
+        if n & 256 != 0 {
+            gc.attr.remove(A::CHARSET);
+        }
+        if n & 32768 != 0 {
+            gc.attr.remove(A::ITALICS);
         }
     }
     fn colour_count(&self) -> u32 {

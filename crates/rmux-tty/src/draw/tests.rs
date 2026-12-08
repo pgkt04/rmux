@@ -133,6 +133,11 @@ fn rust_run(input: &str) -> String {
             }
             "capoff" => {
                 let i: usize = number(&mut t);
+                let i = if i >= crate::term::TtyCodeCode::Ncv as usize {
+                    i + 1
+                } else {
+                    i
+                };
                 let cap = format!("{}@", crate::term::CODES[i].name);
                 tty.term_mut().apply(cap.as_bytes(), false, TtyTermFlags(0));
             }
