@@ -166,6 +166,29 @@ fn recursion_deadline_and_repeat_boundary() {
 }
 
 #[test]
+fn integer_expression_rejects_nan_and_out_of_range() {
+    let mut f = fixture();
+    for (input, expected) in [
+        (b"#{e/+:nan,1}".as_slice(), b"".as_slice()),
+        (b"#{e/+:1,nan}", b""),
+        (b"#{e/+:inf,1}", b""),
+        (b"#{e/+:1,-inf}", b""),
+        (b"#{e/+:9223372036854775808,0}", b""),
+        (b"#{e/+:-9223372036854777856,0}", b""),
+        (b"#{e/+:9223372036854774784,0}", b"9223372036854774784"),
+        (b"#{e/+:-9223372036854775808,0}", b"-9223372036854775808"),
+        (b"#{e///:1,0}", b""),
+        (b"#{e///:0,0}", b""),
+        (b"#{e/%:1,0}", b""),
+        (b"#{e/+:9000000000000000000,9000000000000000000}", b""),
+        (b"#{e/*:-9223372036854775808,-1}", b""),
+        (b"#{e/+/f/0:9223372036854775808,0}", b"9223372036854775808"),
+    ] {
+        assert_eq!(run(&mut f, input), expected, "{input:?}");
+    }
+}
+
+#[test]
 fn times_modifier_chains_and_shared_limits() {
     let mut f = fixture();
     let mut t = FormatTree::create(None, None, 0, FormatFlags::NONE, &mut f);
