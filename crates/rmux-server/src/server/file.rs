@@ -973,7 +973,7 @@ fn schedule_done(server: &mut Server, id: ClientFileId) {
     let Some(file) = server.files.get_mut(id) else {
         return;
     };
-    if file.done_timer.is_some() {
+    if file.phase == FilePhase::Done || file.done_timer.is_some() {
         return;
     }
     stop_io(file, &mut server.event_loop);
@@ -1015,16 +1015,7 @@ pub fn fire_done(server: &mut Server, id: ClientFileId) {
     if file.done_timer.take().is_none() {
         return;
     }
-    let deliver = file.closed
-        || file.client.is_none_or(|client| {
-            server
-                .clients
-                .get(client)
-                .is_some_and(|client| !client.flags.contains(ClientFlags::DEAD))
-        });
-    if deliver {
-        callback(server, id, FileNotice::Done);
-    }
+    callback(server, id, FileNotice::Done);
     let client = server.files.get(id).and_then(|file| file.client);
     let _ = server.files.remove(&mut server.event_loop, id);
     let _ = server.files.arena.release(id);
@@ -1259,6 +1250,8 @@ pub fn start_pane_input(
     {
         return Ok(CmdReturn::Normal);
     }
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let has_file = std::rc::Rc::clone(&opened);
     let mut finished = false;
     let callback: ClientFileCallback = Box::new(move |server, file, notice, bytes, error| {
         if finished {
@@ -1268,27 +1261,26 @@ pub fn start_pane_input(
             .panes
             .get(pane)
             .is_some_and(|pane| !pane.flags.contains(PaneFlags::DESTROYED));
-        let dead = server
-            .clients
-            .get(client)
-            .is_none_or(|client| client.flags.contains(ClientFlags::DEAD));
-        if notice != FileNotice::Done && (!alive || dead) {
-            if !alive {
-                if let Some(client) = server.clients.get_mut(client) {
-                    client.retval = 1;
-                    client.flags.insert(ClientFlags::EXIT);
-                }
+        let file_present = has_file.get();
+        if file_present && !alive {
+            if let Some(client) = server.clients.get_mut(client) {
+                client.retval = 1;
+                client.flags.insert(ClientFlags::EXIT);
             }
-            cancel(server, file);
-        } else if notice == FileNotice::Done || error != 0 {
+        }
+        if !file_present || notice == FileNotice::Done || error != 0 {
             finished = true;
             queue::continue_item(server, item);
+        } else if !alive {
+            cancel(server, file);
         } else {
             let _ = super::run::pane_parse_buffer(server, pane, bytes);
         }
         server.files.consume(file, bytes.len());
     });
-    let _ = read(server, Some(client), b"-", callback);
+    if read(server, Some(client), b"-", callback).is_some() {
+        opened.set(true);
+    }
     Ok(CmdReturn::Wait)
 }
 
@@ -1849,7 +1841,7 @@ mod tests {
     }
 
     #[test]
-    fn client_loss_suppresses_done_unless_read_was_cancelled() {
+    fn client_loss_delivers_done_for_cancelled_and_uncancelled_reads() {
         for cancelled in [false, true] {
             let (mut server, client, peer, fd, mut codec) = server_client(false);
             let result = Rc::new(RefCell::new(None));
@@ -1876,7 +1868,7 @@ mod tests {
                 .flags
                 .insert(ClientFlags::DEAD);
             fire_done(&mut server, id);
-            assert_eq!(*result.borrow(), cancelled.then_some(libc::EINTR));
+            assert_eq!(*result.borrow(), Some(libc::EINTR));
             assert!(server.files.get(id).is_none());
         }
     }
