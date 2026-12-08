@@ -19,7 +19,7 @@ import re
 import subprocess
 import sys
 
-PIN = "a1fd084d"
+PIN = "853977c7"
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUTPUT = os.path.join(
     HERE, "..", "crates", "rmux-util", "src", "utf8", "tables.rs"

@@ -310,12 +310,12 @@ fn size_31_and_32_packing() {
 
 #[test]
 fn default_table_counts() {
-    assert_eq!(DEFAULT_WIDTHS.len(), 158);
-    assert_eq!(SKIN_TONE_BASES.len(), 78);
+    assert_eq!(DEFAULT_WIDTHS.len(), 153);
+    assert_eq!(SKIN_TONE_BASES.len(), 81);
     assert_eq!(WHITESPACE.len(), 25);
     let mut cache = WidthCache::new();
     cache.rebuild(std::iter::empty());
-    assert_eq!(cache.len(), 158);
+    assert_eq!(cache.len(), 153);
     assert_eq!(cache.get(0x1F1E6), Some(1));
     assert_eq!(cache.get(0x1F3FB), Some(2));
     assert_eq!(cache.get(0x270A), Some(2));
@@ -539,6 +539,18 @@ fn bmp_hand_and_person_widths_and_skin_tones() {
     for wc in [0x0261D, 0x026F9, 0x0270A, 0x0270B, 0x0270C, 0x0270D] {
         let base = Utf8Data::from_wc(wc).unwrap();
         assert!(should_combine(&tone, &base), "U+{wc:04X}");
+    }
+}
+
+#[test]
+fn text_presentation_person_and_hand_widths_and_skin_tones() {
+    setup();
+    let tone = Utf8Data::from_wc(0x1F3FB).unwrap();
+    for wc in [0x1F3CB, 0x1F3CC, 0x1F574, 0x1F575, 0x1F590] {
+        assert_eq!(with_width_cache(|c| c.get(wc)), None, "U+{wc:05X}");
+        assert_eq!(Utf8Data::from_wc(wc).unwrap().width, 1, "U+{wc:05X}");
+        let base = Utf8Data::from_wc(wc).unwrap();
+        assert!(should_combine(&tone, &base), "U+{wc:05X}");
     }
 }
 

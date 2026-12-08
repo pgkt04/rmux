@@ -424,7 +424,9 @@ fn width_corpus_all_code_points_and_malformed() {
         let _ = writeln!(input, "R {lo:x} {hi:x}");
     }
     let mut expected = run_harness(&bin, &input);
-    for wc in [0x0261D, 0x026F9, 0x0270C, 0x0270D] {
+    for wc in [
+        0x0261D, 0x026F9, 0x0270C, 0x0270D, 0x1F3CB, 0x1F3CC, 0x1F574, 0x1F575, 0x1F590,
+    ] {
         expected[wc as usize] = adjust_fromwc_width(&expected[wc as usize], 1);
     }
     let actual: Vec<String> = (0u32..=0x10FFFF).map(rust_fromwc).collect();
