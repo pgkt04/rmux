@@ -129,19 +129,17 @@ pub fn recalculate_sizes_now(server: &mut Server, now: bool) {
         crate::ui::status::status_update_cache(server, session);
     }
     let mut snapshot = resize_clients(server);
-    for i in 0..snapshot.len() {
-        if model::resize::ignore_client_size(&snapshot[i], &snapshot) {
+    for client in &mut snapshot {
+        if client.session.is_none() {
             continue;
         }
-        if snapshot[i].size.sy <= snapshot[i].status_lines
-            || snapshot[i].flags.contains(ClientFlags::CONTROL)
-        {
-            snapshot[i].flags.insert(ClientFlags::STATUSOFF);
+        if client.size.sy <= client.status_lines || client.flags.contains(ClientFlags::CONTROL) {
+            client.flags.insert(ClientFlags::STATUSOFF);
         } else {
-            snapshot[i].flags.remove(ClientFlags::STATUSOFF);
+            client.flags.remove(ClientFlags::STATUSOFF);
         }
-        if let Some(live) = server.clients.get_mut(snapshot[i].id) {
-            if snapshot[i].flags.contains(ClientFlags::STATUSOFF) {
+        if let Some(live) = server.clients.get_mut(client.id) {
+            if client.flags.contains(ClientFlags::STATUSOFF) {
                 live.flags.insert(ClientFlags::STATUSOFF);
             } else {
                 live.flags.remove(ClientFlags::STATUSOFF);
@@ -1471,5 +1469,83 @@ mod tests {
             b"set-option -w pane-scrollbars-style width=3,pad=1",
         );
         assert_eq!(server.source_file_depth, 4);
+    }
+    #[test]
+    fn ignore_size_client_updates_statusoff() {
+        let mut server = Server::new();
+        let (window, _) = pane(&mut server);
+        let options = server.options.create(Some(server.options.global_s));
+        let s = model::session::session_create(
+            &mut server,
+            model::session::SessionCreate {
+                prefix: None,
+                name: Some(b"statusoff".to_vec()),
+                cwd: b"/".to_vec(),
+                environment: crate::options::environment::Environment::default(),
+                options,
+                termios: None,
+            },
+        );
+        let link = model::session::session_attach(&mut server, s, window, 0).unwrap();
+        model::session::session_set_current(&mut server, s, Some(link));
+
+        let normal = client(&mut server);
+        {
+            let c = server.clients.get_mut(normal).unwrap();
+            c.session = Some(s);
+            c.tty_sx = 80;
+            c.tty_sy = 24;
+        }
+        let ignored = client(&mut server);
+        {
+            let c = server.clients.get_mut(ignored).unwrap();
+            c.session = Some(s);
+            c.flags.insert(ClientFlags::IGNORESIZE);
+            c.tty_sx = 80;
+            c.tty_sy = 1;
+        }
+        let detached = client(&mut server);
+        {
+            let c = server.clients.get_mut(detached).unwrap();
+            c.flags.insert(ClientFlags::STATUSOFF);
+            c.tty_sx = 80;
+            c.tty_sy = 24;
+        }
+
+        server.options.set_number_value(options, b"status", 1);
+        recalculate_sizes_now(&mut server, true);
+        assert!(
+            server
+                .clients
+                .get(ignored)
+                .unwrap()
+                .flags
+                .contains(ClientFlags::STATUSOFF)
+        );
+        assert!(
+            server
+                .clients
+                .get(detached)
+                .unwrap()
+                .flags
+                .contains(ClientFlags::STATUSOFF)
+        );
+
+        server.clients.get_mut(ignored).unwrap().tty_sy = 24;
+        recalculate_sizes_now(&mut server, true);
+        assert!(
+            !server
+                .clients
+                .get(ignored)
+                .unwrap()
+                .flags
+                .contains(ClientFlags::STATUSOFF)
+        );
+
+        server.clients.get_mut(ignored).unwrap().tty_sy = 1;
+        let mut snapshot = resize_clients(&server);
+        model::resize::recalculate_sizes(&mut server, &mut snapshot, true).unwrap();
+        assert!(snapshot[1].flags.contains(ClientFlags::STATUSOFF));
+        assert!(snapshot[2].flags.contains(ClientFlags::STATUSOFF));
     }
 }
