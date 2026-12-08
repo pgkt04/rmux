@@ -236,6 +236,16 @@ fn queries_with_floating_sibling() {
         "skips the float"
     );
     assert_eq!(
+        cell_get_neighbour(&srv.cells, cf),
+        Some(c0),
+        "float prefers previous"
+    );
+    assert_eq!(
+        cell_get_neighbour(&srv.cells, c1),
+        Some(c0),
+        "prefers previous, skipping the float"
+    );
+    assert_eq!(
         cell_get_neighbour(&srv.cells, c2),
         Some(c1),
         "last prefers previous"
@@ -599,7 +609,7 @@ fn floating_resize_causes() {
 // --- work item 6: destroy / close / tile ---------------------------------------
 
 #[test]
-fn destroy_cell_collapses_and_prefers_next_neighbour() {
+fn destroy_cell_collapses_and_prefers_previous_neighbour() {
     let mut srv = FakeServer::new();
     let (w, p0) = srv.window(80, 24);
     let p1 = split(&mut srv, p0, LR, -1, SpawnFlags::default());
@@ -608,10 +618,10 @@ fn destroy_cell_collapses_and_prefers_next_neighbour() {
     kill(&mut srv, p1);
     assert_eq!(
         (g(&srv, p0).2, g(&srv, p2).2),
-        (40, 39),
-        "next sibling takes the space"
+        (60, 19),
+        "previous sibling takes the space"
     );
-    assert_eq!(g(&srv, p2).0, 41);
+    assert_eq!(g(&srv, p2).0, 61);
     kill(&mut srv, p2);
     assert_eq!(
         g(&srv, p0),
@@ -706,6 +716,61 @@ fn remove_and_insert_tile_round_trip() {
     let d0 = srv.pane(q0).layout_cell.unwrap();
     set_size(&mut srv.cells, d0, 2, 5, 0, 0);
     assert!(!insert_tile(&mut srv, w2, d1));
+}
+
+#[test]
+fn float_and_tile_prefers_previous_neighbour() {
+    let mut srv = FakeServer::new();
+    let (w, p0) = srv.window(80, 24);
+    let p1 = split(&mut srv, p0, LR, -1, SpawnFlags::default());
+    let p2 = split(&mut srv, p1, LR, -1, SpawnFlags::default());
+    assert_eq!((g(&srv, p0).2, g(&srv, p1).2, g(&srv, p2).2), (40, 19, 19));
+    let c0 = srv.pane(p0).layout_cell.unwrap();
+    let c1 = srv.pane(p1).layout_cell.unwrap();
+    assert!(remove_tile(&mut srv, w, c1));
+    srv.cells
+        .get_mut(c1)
+        .unwrap()
+        .flags
+        .insert(LayoutCellFlags::FLOATING);
+    fix_offsets(&mut srv, w);
+    fix_panes(&mut srv, w, None);
+    assert_eq!(g(&srv, p0), (0, 0, 60, 24));
+    assert_eq!(g(&srv, p2), (61, 0, 19, 24));
+    assert_eq!(cell_get_neighbour(&srv.cells, c1), Some(c0));
+    assert!(insert_tile(&mut srv, w, c1));
+    srv.cells
+        .get_mut(c1)
+        .unwrap()
+        .flags
+        .remove(LayoutCellFlags::FLOATING);
+    fix_offsets(&mut srv, w);
+    fix_panes(&mut srv, w, None);
+    assert_eq!(g(&srv, p0), (0, 0, 29, 24));
+    assert_eq!(g(&srv, p1), (30, 0, 30, 24));
+    assert_eq!(g(&srv, p2), (61, 0, 19, 24));
+
+    let (w2, q0) = srv.window(80, 24);
+    let q1 = split(&mut srv, q0, LR, -1, SpawnFlags::default());
+    let f = new_float(
+        &mut srv,
+        q0,
+        &[(b'x', "20"), (b'y', "6")],
+        PaneLines::Single,
+    )
+    .unwrap();
+    let cf = srv.pane(f).layout_cell.unwrap();
+    assert!(insert_tile(&mut srv, w2, cf));
+    srv.cells
+        .get_mut(cf)
+        .unwrap()
+        .flags
+        .remove(LayoutCellFlags::FLOATING);
+    fix_offsets(&mut srv, w2);
+    fix_panes(&mut srv, w2, None);
+    assert_eq!(g(&srv, q0), (0, 0, 19, 24));
+    assert_eq!(g(&srv, f), (20, 0, 20, 24));
+    assert_eq!(g(&srv, q1), (41, 0, 39, 24));
 }
 
 #[test]

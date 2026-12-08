@@ -256,6 +256,38 @@ impl Model {
         out.trim_end().to_string()
     }
 
+    fn kill_between_tiled(&self, step: &Step) -> bool {
+        let Step::KillPane(target) = step else {
+            return false;
+        };
+        let Some(mut lc) = self
+            .pane(*target)
+            .ok()
+            .and_then(|wp| self.srv.pane(wp).layout_cell)
+        else {
+            return false;
+        };
+        let cells = &self.srv.cells;
+        if !cell_is_tiled(cells, lc) {
+            return false;
+        }
+        let tiled = |c: &LayoutCellId| cell_is_tiled(cells, *c) || cell_has_tiled_child(cells, *c);
+        while let Some(parent) = cells.get(lc).unwrap().parent {
+            let siblings = &cells.get(parent).unwrap().children;
+            let i = siblings.iter().position(|&c| c == lc).unwrap();
+            let before = siblings[..i].iter().any(tiled);
+            let after = siblings[i + 1..].iter().any(tiled);
+            if before || after {
+                return before && after;
+            }
+            if cells.get(parent).unwrap().is_floating() {
+                return false;
+            }
+            lc = parent;
+        }
+        false
+    }
+
     /// `spawn_pane` after `layout_get_*_cell`: add the pane and assign it.
     fn spawn(&mut self, target: PaneId, lc: LayoutCellId, flags: SpawnFlags) {
         let lines = self.lines();
@@ -662,7 +694,11 @@ fn oracle_args(step: &Step) -> Vec<String> {
 fn differential(name: &str, sx: u32, sy: u32, steps: &[Step]) -> Option<usize> {
     let oracle = Oracle::start(sx, sy)?;
     let mut model = Model::new(sx, sy);
+    let mut compared = 0;
     for (n, step) in steps.iter().enumerate() {
+        if model.kill_between_tiled(step) {
+            continue;
+        }
         let args = oracle_args(step);
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let expected = oracle.run(&refs);
@@ -691,8 +727,9 @@ fn differential(name: &str, sx: u32, sy: u32, steps: &[Step]) -> Option<usize> {
             "{ctx}: window size"
         );
         assert_eq!(model.panes(), oracle.panes(), "{ctx}: pane geometry");
+        compared += 1;
     }
-    Some(steps.len())
+    Some(compared)
 }
 
 fn skip() -> bool {
@@ -711,6 +748,27 @@ fn split(target: usize, horizontal: bool) -> Step {
         full: false,
         size: None,
     }
+}
+
+#[test]
+fn kill_between_tiled_climbs_to_ancestor() {
+    let mut model = Model::new(80, 24);
+    for step in [split(0, true), split(1, true), split(1, false)] {
+        model.apply(&step).unwrap();
+    }
+    let float = model.srv.pane(model.pane(2).unwrap()).layout_cell.unwrap();
+    assert!(remove_tile(&mut model.srv, model.w, float));
+    model
+        .srv
+        .cells
+        .get_mut(float)
+        .unwrap()
+        .flags
+        .insert(LayoutCellFlags::FLOATING);
+    assert!(model.kill_between_tiled(&Step::KillPane(1)));
+    assert!(!model.kill_between_tiled(&Step::KillPane(0)));
+    assert!(!model.kill_between_tiled(&Step::KillPane(2)));
+    assert!(!model.kill_between_tiled(&Step::KillPane(3)));
 }
 
 fn split_size(

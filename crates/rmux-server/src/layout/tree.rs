@@ -664,16 +664,10 @@ fn cell_get_neighbour_dir(cells: &Cells, lc: LayoutCellId, forward: bool) -> Opt
     }
 }
 
-/// `layout_cell_get_neighbour` (`layout.c:669-691`): prefers the next
-/// sibling, the previous one for the last child.
+/// `layout_cell_get_neighbour` (`layout.c:669-684`): prefers the previous
+/// sibling.
 pub fn cell_get_neighbour(cells: &Cells, lc: LayoutCellId) -> Option<LayoutCellId> {
-    let parent = cell(cells, lc).parent?;
-    let mut forward = true;
-    if cell(cells, parent).children.last() == Some(&lc) {
-        forward = !forward;
-    }
-    cell_get_neighbour_dir(cells, lc, forward)
-        .or_else(|| cell_get_neighbour_dir(cells, lc, !forward))
+    cell_get_neighbour_dir(cells, lc, false).or_else(|| cell_get_neighbour_dir(cells, lc, true))
 }
 
 /// `layout_destroy_cell` (`layout.c:694-752`). `env` is `None` for a detached
