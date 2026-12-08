@@ -339,13 +339,14 @@ fn prompt_cursor(
         return (true, mode, cx, cy);
     };
     let (_, ox, oy, sx, sy) = tty.window_offset();
-    let py = if status_at_line(server, c) == 0 {
+    let oo = crate::ui::styles::session_options(server, c);
+    let py = if server.options.get_number(oo, b"status-position") == 0 {
         p.yoff
     } else {
         p.yoff + p.sy as i32 - 1
     };
     let px = p.xoff + p.prompt_cx as i32;
-    if px < ox as i32 || px > (ox + sx) as i32 || py < oy as i32 || py > (oy + sy) as i32 {
+    if px < ox as i32 || px > (ox + sx) as i32 || py < oy as i32 || py >= (oy + sy) as i32 {
         return (true, mode, cx, cy);
     }
 
@@ -1204,5 +1205,84 @@ mod tests {
         let out = flush_tty(&mut server, c, &master);
         assert!(out.contains("<crgb:65/43/21>"), "got {out:?}");
         assert!(out.contains("<s3>"), "got {out:?}");
+    }
+
+    #[test]
+    fn pane_prompt_position_and_mouse_with_status_off() {
+        use crate::client::KeyEvent;
+        use crate::client::keys::handle_key;
+        use crate::ui::prompt::{
+            PromptFlags, PromptKeyResult, PromptResult, PromptType, pane_prompt_set,
+        };
+        use rmux_util::key::{KeyCode, SpecialKey};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let (mut server, c, session, wp, _master) = pane_prompt_fixture();
+        let oo = server.sessions.get(session).unwrap().options;
+        let mut store = std::mem::take(&mut server.options);
+        store.set_number_value(oo, b"status", 0);
+        store.set_number_value(oo, b"status-position", 0);
+        server.options = store;
+
+        let submitted: Rc<RefCell<Option<Vec<u8>>>> = Rc::new(RefCell::new(None));
+        let submitted_cb = Rc::clone(&submitted);
+        pane_prompt_set(
+            &mut server,
+            wp,
+            c,
+            None,
+            b"/",
+            Some(b"abcdef"),
+            Some(Box::new(
+                move |_: &mut Server,
+                      _: PaneId,
+                      _: Option<ClientId>,
+                      text: Option<&[u8]>,
+                      _: PromptKeyResult| {
+                    *submitted_cb.borrow_mut() = text.map(<[u8]>::to_vec);
+                    PromptResult::Close
+                },
+            )),
+            PromptFlags::default(),
+            PromptType::Search,
+        );
+
+        let (handled, mode, _, cy) = prompt_cursor(&server, c, wp, ScreenMode(0), 0, 0);
+        assert!(handled);
+        assert!(mode.contains(ScreenMode::CURSOR));
+        assert_eq!(cy, 0);
+
+        server
+            .clients
+            .get_mut(c)
+            .unwrap()
+            .tty
+            .as_mut()
+            .unwrap()
+            .set_window_offset(false, 0, 0, 80, 10);
+        server.panes.get_mut(wp).unwrap().yoff = 10;
+        let (handled, mode, _, _) = prompt_cursor(&server, c, wp, ScreenMode(0), 0, 0);
+        assert!(handled);
+        assert!(!mode.contains(ScreenMode::CURSOR));
+
+        server.panes.get_mut(wp).unwrap().yoff = 0;
+        server
+            .clients
+            .get_mut(c)
+            .unwrap()
+            .tty
+            .as_mut()
+            .unwrap()
+            .set_window_offset(false, 0, 0, 80, 23);
+
+        let mut click = KeyEvent::new(KeyCode(SpecialKey::MOUSE));
+        click.mouse.x = 3;
+        click.mouse.y = 0;
+        click.mouse.b = 0;
+        handle_key(&mut server, c, click);
+        handle_key(&mut server, c, KeyEvent::new(KeyCode(u64::from(b'X'))));
+        handle_key(&mut server, c, KeyEvent::new(KeyCode(u64::from(b'\r'))));
+        assert_eq!(submitted.borrow().as_deref(), Some(b"abXcdef".as_slice()));
     }
 }
