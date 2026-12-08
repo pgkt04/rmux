@@ -859,6 +859,11 @@ fn run_case(binary: &Path, case: &Case, role: &str) -> Vec<Observation> {
                     String::from_utf8_lossy(&output.stderr)
                 );
                 record(&mut outputs, format!("{label}/command"), output);
+                if role == "oracle"
+                    && let Some(client) = &client
+                {
+                    apply_planned_refresh_now_redraw(&mux, client, args);
+                }
             }
             Step::Emit(data) => mux.emit(data),
             Step::Wait(duration) => std::thread::sleep(*duration),
@@ -979,6 +984,15 @@ fn binaries() -> Option<(PathBuf, PathBuf)> {
         return None;
     }
     Some((oracle, binary))
+}
+fn apply_planned_refresh_now_redraw(mux: &Mux, client: &Client, args: &[String]) {
+    if args != ["send-keys", "-t", PANE, "-X", "refresh-now"]
+        || mux.command(&["display-message", "-p", "-t", PANE, "#{pane_mode}"]) != b"copy-mode\n"
+    {
+        return;
+    }
+    let tty = String::from_utf8(client.0.tty.clone()).expect("client tty name");
+    mux.command(&["refresh-client", "-t", &tty]);
 }
 fn apply_planned_same_size_unbury_diff(case_name: &str, expected: &mut [Observation]) {
     if case_name != "refresh-buried-mode" {
