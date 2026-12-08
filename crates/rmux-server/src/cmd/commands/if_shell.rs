@@ -64,7 +64,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
                 arguments::make_commands_free(server, no);
             }
             if let Some(client) = retained {
-                let _ = server.clients.release(client);
+                let _ = crate::client::lifecycle::release(server, client);
             }
             if wait {
                 queue::continue_item(server, item);
@@ -113,7 +113,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
             arguments::make_commands_free(server, no);
         }
         if let Some(client) = retained {
-            let _ = server.clients.release(client);
+            let _ = crate::client::lifecycle::release(server, client);
         }
         if wait {
             queue::continue_item(server, item);
@@ -133,14 +133,43 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
                 if let Some(no) = no {
                     arguments::make_commands_free(server, no);
                 }
-            }
-            if let Some(client) = retained {
-                let _ = server.clients.release(client);
+                if let Some(client) = retained {
+                    let _ = crate::client::lifecycle::release(server, client);
+                }
             }
             let mut cause = b"failed to run command: ".to_vec();
             cause.extend_from_slice(&condition);
             queue::error(server, item, &cause);
             CmdReturn::Error
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn failed_job_registration_releases_client_once() {
+        let mut server = Server::new();
+        server.cfg.finished = true;
+        let (left, _right) = UnixStream::pair().unwrap();
+        let client = crate::client::lifecycle::create(&mut server, left.into()).unwrap();
+        crate::client::lifecycle::retain(&mut server, client).unwrap();
+        assert_eq!(server.clients.leases(client), Some(2));
+        server.event_loop.fail_next_register = true;
+
+        let list =
+            crate::cmd::parse::CommandParser::parse_from_string(&mut server, b"if-shell true ''")
+                .unwrap();
+        let batch = server.queue.get_command(list, None).unwrap();
+        queue::append(&mut server, Some(client), batch).unwrap();
+        while queue::next(&mut server, Some(client)) != 0 {}
+
+        assert!(!server.event_loop.fail_next_register);
+        assert!(server.queue.items.is_empty());
+        let pending_writes = server.files.arena.len() as u32;
+        assert_eq!(server.clients.leases(client), Some(2 + pending_writes));
     }
 }

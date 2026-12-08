@@ -84,6 +84,8 @@ fn defer_mode(
     request: CommandModeRequest,
 ) -> CmdReturn {
     let item = request.item;
+    let inline_result = std::rc::Rc::new(std::cell::Cell::new(None));
+    let inline = std::rc::Rc::downgrade(&inline_result);
     crate::tsp::broker::defer_cell_ui(
         server,
         pane,
@@ -94,17 +96,22 @@ fn defer_mode(
                 .and_then(|pane| pane.tsp.as_ref())
                 .and_then(|state| state.switch.as_ref())
                 .is_some_and(|switch| switch.failed);
-            if !failed
+            let result = if !failed
                 && server.panes.get(pane).is_some()
                 && server.queue.items.get(item).is_some()
-                && run_mode_command(server, request) == CmdReturn::Wait
             {
-                return;
+                run_mode_command(server, request)
+            } else {
+                CmdReturn::Normal
+            };
+            if let Some(inline) = inline.upgrade() {
+                inline.set(Some(result));
+            } else if result != CmdReturn::Wait {
+                queue::continue_item(server, item);
             }
-            queue::continue_item(server, item);
         }),
     );
-    CmdReturn::Wait
+    inline_result.take().unwrap_or(CmdReturn::Wait)
 }
 
 fn enter_copy(server: &mut Server, request: CommandModeRequest) -> CmdReturn {
@@ -184,4 +191,67 @@ fn enter_copy(server: &mut Server, request: CommandModeRequest) -> CmdReturn {
         );
     }
     CmdReturn::Normal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_command_completes_when_exited_native_pane_switches_inline() {
+        let mut server = Server::new();
+        server.cfg.finished = true;
+        let options = server.options.create(Some(server.options.global_s));
+        let s = crate::model::session::session_create(
+            &mut server,
+            crate::model::session::SessionCreate {
+                name: Some(b"exited".to_vec()),
+                prefix: None,
+                cwd: b"/tmp".to_vec(),
+                environment: crate::options::environment::Environment::default(),
+                options,
+                termios: None,
+            },
+        );
+        let w = crate::model::window::window_create(&mut server, 80, 24, 0, 0).unwrap();
+        let p = crate::model::window::window_add_pane(
+            &mut server,
+            w,
+            None,
+            10,
+            crate::model::spawn::SpawnFlags::default(),
+        )
+        .unwrap();
+        crate::model::window::window_set_active_pane(&mut server, w, p, false).unwrap();
+        crate::layout::init(&mut server, w, p);
+        crate::model::session::session_attach(&mut server, s, w, 0).unwrap();
+        crate::model::session::session_select(&mut server, s, 0);
+        let pane = server.panes.get_mut(p).unwrap();
+        pane.tsp = Some(crate::tsp::broker::PaneTspState {
+            program_exited: true,
+            stock: false,
+            renderer: crate::tsp::broker::Renderer::Native,
+            ..Default::default()
+        });
+        let command = format!("choose-tree -t %{}", pane.public_id);
+
+        let list =
+            crate::cmd::parse::CommandParser::parse_from_string(&mut server, command.as_bytes())
+                .unwrap();
+        let batch = server.queue.get_command(list, None).unwrap();
+        queue::append(&mut server, None, batch).unwrap();
+        while queue::next(&mut server, None) != 0 {}
+
+        assert!(server.queue.items.is_empty());
+        assert_eq!(
+            server
+                .panes
+                .get(p)
+                .unwrap()
+                .modes
+                .first()
+                .map(|m| m.name.as_slice()),
+            Some(&b"tree-mode"[..])
+        );
+    }
 }

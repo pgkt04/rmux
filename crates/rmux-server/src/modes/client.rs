@@ -316,7 +316,7 @@ impl ClientBackend {
     /// `window_client_free_item` for every item: drop the client leases.
     fn clear_items(&mut self, s: &mut Server) {
         for item in self.items.drain(..) {
-            let _ = s.clients.release(item.client);
+            let _ = crate::client::lifecycle::release(s, item.client);
         }
     }
 }
