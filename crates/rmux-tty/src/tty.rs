@@ -506,6 +506,7 @@ impl Tty {
                 } else {
                     u32::from(ws.ypixel) / sy
                 };
+                #[cfg(feature = "sixel")]
                 if (xp == 0 || yp == 0)
                     && self.flags.contains(TtyFlags::STARTED)
                     && !self.flags.contains(TtyFlags::WINSIZEQUERY)

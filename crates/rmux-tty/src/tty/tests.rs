@@ -969,7 +969,11 @@ fn requests_timer_features_resize_and_window_offset() {
     assert!(bytes(&mut tty).is_empty());
     tty.flags.insert(TtyFlags::STARTED);
     tty.resize(&mut state);
-    assert_eq!(bytes(&mut tty), b"\x1b[18t\x1b[14tZN<p0,0><r0,23>");
+    if cfg!(feature = "sixel") {
+        assert_eq!(bytes(&mut tty), b"\x1b[18t\x1b[14tZN<p0,0><r0,23>");
+    } else {
+        assert_eq!(bytes(&mut tty), b"ZN<p0,0><r0,23>");
+    }
     tty.resize(&mut state);
     assert_eq!(bytes(&mut tty), b"ZN<p0,0><r0,23>");
     tty.set_window_offset(true, 1, 2, 3, 4);
@@ -993,32 +997,73 @@ fn window_size_query_timeout_and_stop() {
     assert_eq!(tty.pending_timers().count(), 0);
 
     tty.flags.insert(TtyFlags::STARTED);
-    tty.resize(&mut state);
-    assert!(bytes(&mut tty).starts_with(b"\x1b[18t\x1b[14t"));
-    assert!(tty.flags.contains(TtyFlags::WINSIZEQUERY));
-    assert!(tty.pending_timers().any(|t| {
-        t == TimerRequest {
-            timer: TtyTimer::Start,
-            after: Some(Duration::from_secs(5)),
-        }
-    }));
+    if cfg!(feature = "sixel") {
+        tty.resize(&mut state);
+        assert!(bytes(&mut tty).starts_with(b"\x1b[18t\x1b[14t"));
+        assert!(tty.flags.contains(TtyFlags::WINSIZEQUERY));
+        assert!(tty.pending_timers().any(|t| {
+            t == TimerRequest {
+                timer: TtyTimer::Start,
+                after: Some(Duration::from_secs(5)),
+            }
+        }));
+    } else {
+        tty.flags.insert(TtyFlags::WINSIZEQUERY);
+    }
 
     tty.on_timer(&mut state, TtyTimer::Start);
     assert!(!tty.flags.contains(TtyFlags::WINSIZEQUERY));
 
-    tty.resize(&mut state);
+    if cfg!(feature = "sixel") {
+        tty.resize(&mut state);
+    } else {
+        tty.flags.insert(TtyFlags::WINSIZEQUERY);
+    }
     assert!(tty.flags.contains(TtyFlags::WINSIZEQUERY));
     tty.stop(&mut state, &TtyOptions::default());
     assert!(!tty.flags.contains(TtyFlags::WINSIZEQUERY));
 
     tty.flags.insert(TtyFlags::STARTED);
     let _ = bytes(&mut tty);
-    tty.resize(&mut state);
+    if cfg!(feature = "sixel") {
+        tty.resize(&mut state);
+    } else {
+        tty.flags.insert(TtyFlags::WINSIZEQUERY);
+    }
     assert!(tty.flags.contains(TtyFlags::WINSIZEQUERY));
     tty.queue_protocol(ProtocolTransaction::new(b"\x1b_tsp;f;{}\x1b\\".to_vec()))
         .unwrap();
     tty.stop(&mut state, &TtyOptions::default());
     assert!(!tty.flags.contains(TtyFlags::WINSIZEQUERY));
+}
+
+#[test]
+fn pixel_size_query_gated_on_sixel_feature() {
+    let (mut tty, master, mut state) = fixture();
+    let mut host = tty.host.clone();
+    let mut vt_caps = caps();
+    vt_caps.push(ByteString::from("XT=1"));
+    tty.term = Some(
+        TtyTerm::create(&mut state, b"fixture", &vt_caps, &mut host, &tty.opts, None).unwrap(),
+    );
+    tty.flags.insert(TtyFlags::STARTED);
+    rmux_sys::pty::set_winsize(master.as_fd(), rmux_sys::pty::Winsize::default()).unwrap();
+
+    tty.resize(&mut state);
+    if cfg!(feature = "sixel") {
+        assert_eq!(bytes(&mut tty), b"\x1b[18t\x1b[14tZN<p0,0><r0,23>");
+        assert!(tty.flags.contains(TtyFlags::WINSIZEQUERY));
+        assert!(tty.pending_timers().any(|t| {
+            t == TimerRequest {
+                timer: TtyTimer::Start,
+                after: Some(Duration::from_secs(5)),
+            }
+        }));
+    } else {
+        assert_eq!(bytes(&mut tty), b"ZN<p0,0><r0,23>");
+        assert!(!tty.flags.contains(TtyFlags::WINSIZEQUERY));
+        assert_eq!(tty.pending_timers().count(), 0);
+    }
 }
 
 #[test]
