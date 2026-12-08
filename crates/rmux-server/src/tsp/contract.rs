@@ -340,9 +340,7 @@ fn same_renderer_contract(a: Option<&DisplayContract>, b: Option<&DisplayContrac
 }
 
 fn same_stock_contract(a: Option<&DisplayContract>, b: &DisplayContract) -> bool {
-    a.is_some_and(|a| {
-        a.kinds == b.kinds && a.features == b.features && a.apc == b.apc && a.credits == b.credits
-    })
+    a.is_some_and(|a| a.kinds == b.kinds && a.features == b.features && a.apc == b.apc)
 }
 
 /// Close every projection of `pane`, hidden ones too, and nothing of other

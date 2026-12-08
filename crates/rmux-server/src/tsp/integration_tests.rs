@@ -213,7 +213,7 @@ fn apply_independent(tree: &mut Value, op: &Value, focus: &mut Option<String>) {
             assert!(take_node(tree, args[1].as_str().unwrap()).is_some());
         }
         "focus" => *focus = args[1].as_str().map(str::to_owned),
-        "settle" => {}
+        "settle" | "scroll" => {}
         // The surface stays, hidden; the root carries the flag as a host would.
         "suspend" => {
             tree.as_object_mut()
@@ -3523,6 +3523,44 @@ fn a_viewer_keeps_as_many_frames_in_flight_as_it_offers_up_to_eight() {
             terminal.text("transcript"),
             "past the window",
             "offered {offered}"
+        );
+    }
+}
+
+#[test]
+fn a_viewer_with_fewer_credits_joining_keeps_the_queued_scroll() {
+    for first in [2u64, 8] {
+        let mut hello = blobstore_hello();
+        hello["credits"] = first.into();
+        let (mut server, pane, mut terminal) = stock_native_with_hello(hello);
+        queue_undrawn_frames(&mut server, &mut terminal, pane, 2, first);
+        program_frame(
+            &mut server,
+            pane,
+            2 + first,
+            &[json!(["scroll", "transcript", "page-down"])],
+        );
+        terminal.pump(&mut server);
+        assert_eq!(terminal.frames.len(), first as usize, "first {first}");
+
+        let sent = terminal.packets.len();
+        let session = server.clients.get(terminal.client).unwrap().session;
+        let mut joined = blobstore_hello();
+        joined["credits"] = 2.into();
+        let mut other = FakeTerminal::attach_with_hello(&mut server, session, true, joined);
+        broker::recompute(&mut server);
+        settle_replay(&mut server, &mut other);
+        settle_replay(&mut server, &mut terminal);
+        let verbs = verbs_since(&terminal, sent);
+        assert!(!verbs.contains(&'x'), "first {first}: {verbs:?}");
+        assert!(
+            terminal.packets[sent..]
+                .iter()
+                .any(|(verb, body)| *verb == b'f'
+                    && body["ops"].as_array().is_some_and(|ops| ops
+                        .iter()
+                        .any(|op| op[0] == "scroll" && op[2] == "page-down"))),
+            "first {first}: the scroll reached the viewer"
         );
     }
 }
