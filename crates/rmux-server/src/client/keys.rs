@@ -1960,6 +1960,15 @@ mod tests {
         assert!(!handle_key(&mut server, id, click.clone()));
         assert!(server.panes.get(modal).unwrap().output.is_empty());
 
+        let mut content_click = click.clone();
+        content_click.mouse.y = 1;
+        assert!(!handle_key(&mut server, id, content_click));
+        assert_eq!(
+            server.panes.get(modal).unwrap().output.as_slice(),
+            b"\x1b[<0;1;1M"
+        );
+        server.panes.get_mut(modal).unwrap().output.clear();
+
         server
             .clients
             .get_mut(id)

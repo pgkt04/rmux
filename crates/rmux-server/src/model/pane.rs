@@ -1387,7 +1387,7 @@ pub fn pane_key(
     if key.is_mouse() && mouse.and_then(|m| m.target.pane) != Some(id) {
         return Ok(());
     }
-    encode_pane_key(server, id, client, key, mouse.map(|m| &m.event), policy)?;
+    encode_pane_key(server, id, client, key, mouse, policy)?;
     let p = server.panes.get(id).ok_or(ModelError::StaleId)?;
     if !key.is_mouse() && option_number(server, p.options, b"synchronize-panes", 0) != 0 {
         let window = p.window;
@@ -1473,17 +1473,18 @@ fn encode_pane_key(
     id: PaneId,
     client: Option<ClientId>,
     key: KeyCode,
-    mouse: Option<&MouseEvent>,
+    mouse: Option<&crate::client::ResolvedMouseEvent>,
     policy: &KeyPolicy,
 ) -> Result<(), ModelError> {
+    let position = mouse
+        .filter(|_| key.is_mouse())
+        .map(|m| (m, crate::modes::tree::mouse_at(server, id, m)));
     let p = server.panes.get_mut(id).ok_or(ModelError::StaleId)?;
     let mode = p.base.mode;
     let start = p.output.len();
-    if let Some(mouse) = mouse.filter(|_| key.is_mouse()) {
-        let x = mouse.x.wrapping_sub(p.xoff as u32);
-        let y = mouse.y.wrapping_sub(p.yoff as u32);
-        if x < p.sx && y < p.sy {
-            if let Some(bytes) = encode_mouse(mode, mouse, x, y) {
+    if let Some((mouse, position)) = position {
+        if let Some((x, y)) = position {
+            if let Some(bytes) = encode_mouse(mode, &mouse.event, x, y) {
                 p.output.extend_from_slice(bytes.as_ref());
             }
         }
