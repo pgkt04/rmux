@@ -200,6 +200,7 @@ pub struct CopyModeData {
     pub sync_added: u32,
     pub sync_collected: u32,
     pub sync_generation: u32,
+    pub sync_resize_generation: u32,
 }
 impl CopyModeData {
     pub fn new(backing: CopyBacking, source: PaneId, modekeys: ModeKeys) -> Self {
@@ -232,6 +233,7 @@ impl CopyModeData {
             sync_added: 0,
             sync_collected: 0,
             sync_generation: 0,
+            sync_resize_generation: 0,
         }
     }
     pub fn backing_y(&self) -> u32 {
