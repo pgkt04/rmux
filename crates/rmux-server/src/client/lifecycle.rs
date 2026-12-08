@@ -162,6 +162,7 @@ pub fn open(server: &mut Server, id: ClientId) -> Result<(), Vec<u8>> {
     let tty = c.tty.as_mut().expect("terminal client has a tty");
     tty.open(tparm, &name, &caps, &opts, colorterm.as_deref())
         .map_err(ByteString::into_vec)?;
+    crate::client::mouse::reset_drag(&mut c.drag);
 
     crate::client::theme::update_theme_colours(server, id);
     crate::client::tty_io::sync(server, id);
