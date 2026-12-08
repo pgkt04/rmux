@@ -293,8 +293,20 @@ fn menu_reapply_styles(srv: &mut Server, w: WindowId) {
         md.selected_style.clone(),
         md.border_style.clone(),
     );
-    let o = srv.windows.get(w).expect("window").options;
-    let mut ft = styles::create_defaults(srv, None, None, fs.s, fs.wl, fs.wp);
+    let valid = fs.is_valid(srv);
+    let o =
+        fs.w.filter(|_| valid)
+            .and_then(|fw| srv.windows.get(fw))
+            .map_or_else(
+                || srv.windows.get(w).expect("window").options,
+                |win| win.options,
+            );
+    let (s, wl, wp) = if valid {
+        (fs.s, fs.wl, fs.wp)
+    } else {
+        (None, None, None)
+    };
+    let mut ft = styles::create_defaults(srv, None, None, s, wl, wp);
 
     let mut apply = |srv: &mut Server, option: &[u8], override_: &Option<ByteString>| {
         let mut gc = DEFAULT_CELL;
@@ -713,15 +725,27 @@ pub fn menu_display(
     fs: Option<&CmdFindState>,
     cb: Option<MenuChoice>,
 ) {
-    let w = match fs {
-        None => styles::client_window(srv, c),
-        Some(fs) => fs.w,
+    let queue_event = item.and_then(|item| {
+        srv.queue
+            .items
+            .get(item)
+            .and_then(|it| srv.queue.states.get(it.state))
+            .map(|st| st.event)
+    });
+    let w = if fs.is_none() || queue_event.is_some_and(|ev| ev.mouse.valid) {
+        styles::client_window(srv, c)
+    } else {
+        fs.and_then(|fs| fs.w)
     };
     let (Some(w), Some(win)) = (w, w.and_then(|w| srv.windows.get(w))) else {
         menu_free(menu);
         return;
     };
-    let (o, wsx, wsy) = (win.options, win.sx, win.sy);
+    let (wsx, wsy) = (win.sx, win.sy);
+    let o = fs
+        .and_then(|fs| fs.w)
+        .and_then(|fw| srv.windows.get(fw))
+        .map_or(win.options, |fw| fw.options);
 
     if lines == BoxLines::Default {
         lines = BoxLines::try_from(srv.options.get_number(o, b"menu-border-lines") as i32)
@@ -743,19 +767,10 @@ pub fn menu_display(
         win.menu_last_py = py;
     }
 
-    let mut key = KeyCode(SpecialKey::NONE);
-    let mut event = QueueEvent::default();
-    if let Some(item) = item {
-        if let Some(st) = srv
-            .queue
-            .items
-            .get(item)
-            .and_then(|it| srv.queue.states.get(it.state))
-        {
-            event = st.event;
-            key = event.key;
-        }
-    }
+    let (key, event) = match queue_event {
+        Some(ev) => (ev.key, ev),
+        None => (KeyCode(SpecialKey::NONE), QueueEvent::default()),
+    };
 
     let md_fs = match fs {
         Some(fs) => {
