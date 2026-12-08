@@ -78,15 +78,15 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
         });
     if args.has(b'A') != 0 {
         if let Some(existing) = existing {
-            let name = server
+            let target = server
                 .sessions
                 .get(existing)
-                .map(|s| s.name.clone())
+                .map(|s| format!("${}", s.public_id).into_bytes())
                 .unwrap_or_default();
             return super::attach_session::attach(
                 server,
                 item,
-                Some(&name),
+                Some(&target),
                 args.has(b'D') != 0,
                 args.has(b'X') != 0,
                 false,
@@ -450,5 +450,29 @@ mod tests {
         assert_eq!(server.groups.get(existing1).unwrap().sessions, vec![old1]);
         let peer_wl = server.sessions.get(peer).unwrap().current.unwrap();
         assert_eq!(server.winlinks.get(peer_wl).unwrap().window, fresh_w);
+    }
+
+    #[test]
+    fn new_session_attach_targets_empty_name_by_session_id() {
+        let mut server = Server::default();
+        let empty = create_session(&mut server, b"");
+        let _ = create_window(&mut server, empty, 0);
+        let other = create_session(&mut server, b"other");
+        let (_, other_wl, other_p) = create_window(&mut server, other, 0);
+
+        let mut c = client::Client::new(None, (0, 0));
+        c.session = Some(other);
+        let cid = server.clients.insert(c).unwrap();
+        server.client_order.push_back(cid);
+
+        let current = crate::cmd::commands::break_pane::tests::source(&server, other_wl, other_p);
+        let qi = item(&mut server, current, CmdFindState::default());
+        server.queue.items.get_mut(qi).unwrap().client = Some(cid);
+        let cmd = command(
+            &metadata::CMD_NEW_SESSION,
+            &[(b'A', None), (b's', Some(b""))],
+        );
+        assert_eq!(execute(&mut server, &cmd, qi), CmdReturn::Normal);
+        assert_eq!(server.clients.get(cid).unwrap().session, Some(empty));
     }
 }

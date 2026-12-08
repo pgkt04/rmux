@@ -112,9 +112,7 @@ impl WindowTreeItem {
     }
     fn target(&self, s: &Server) -> Option<(ByteString, CmdFindState)> {
         let (wl, pane) = self.resolve(s)?;
-        let mut target = b"=".to_vec();
-        target.extend_from_slice(&s.sessions.get(self.session)?.name);
-        target.push(b':');
+        let mut target = format!("${}:", s.sessions.get(self.session)?.public_id).into_bytes();
         if self.kind != WindowTreeType::Session {
             target.extend_from_slice(s.winlinks.get(wl)?.index.to_string().as_bytes());
             target.push(b'.');
@@ -1506,11 +1504,18 @@ mod tests {
             pane: Some(pane),
             ..window_item
         };
-        assert_eq!(session_item.target(&s).unwrap().0.as_ref(), b"=Alpha:");
-        assert_eq!(window_item.target(&s).unwrap().0.as_ref(), b"=Alpha:0.");
+        let session_id = s.sessions.get(sid).unwrap().public_id;
+        assert_eq!(
+            session_item.target(&s).unwrap().0.as_ref(),
+            format!("${session_id}:").as_bytes()
+        );
+        assert_eq!(
+            window_item.target(&s).unwrap().0.as_ref(),
+            format!("${session_id}:0.").as_bytes()
+        );
         assert_eq!(
             pane_item.target(&s).unwrap().0.as_ref(),
-            format!("=Alpha:0.%{}", s.panes.get(pane).unwrap().public_id).as_bytes()
+            format!("${session_id}:0.%{}", s.panes.get(pane).unwrap().public_id).as_bytes()
         );
         assert_eq!(
             kill_message(&s, session_item).unwrap(),
@@ -1555,6 +1560,44 @@ mod tests {
             ..pane_item
         };
         assert!(stale.target(&s).is_none());
+    }
+    #[test]
+    fn empty_session_name_targets_use_session_id() {
+        let mut s = server();
+        let sid = session(&mut s, b"");
+        let (wl, pane) = window(&mut s, sid, 0, 1);
+        let session_id = s.sessions.get(sid).unwrap().public_id;
+        let pane_id = s.panes.get(pane).unwrap().public_id;
+        let session_item = WindowTreeItem {
+            kind: WindowTreeType::Session,
+            session: sid,
+            winlink: None,
+            pane: None,
+        };
+        let window_item = WindowTreeItem {
+            kind: WindowTreeType::Window,
+            session: sid,
+            winlink: Some(wl),
+            pane: None,
+        };
+        let pane_item = WindowTreeItem {
+            kind: WindowTreeType::Pane,
+            session: sid,
+            winlink: Some(wl),
+            pane: Some(pane),
+        };
+        assert_eq!(
+            session_item.target(&s).unwrap().0.as_ref(),
+            format!("${session_id}:").as_bytes()
+        );
+        assert_eq!(
+            window_item.target(&s).unwrap().0.as_ref(),
+            format!("${session_id}:0.").as_bytes()
+        );
+        assert_eq!(
+            pane_item.target(&s).unwrap().0.as_ref(),
+            format!("${session_id}:0.%{pane_id}").as_bytes()
+        );
     }
     #[test]
     fn info_groups_and_narrow_strip_boundaries_match_source() {

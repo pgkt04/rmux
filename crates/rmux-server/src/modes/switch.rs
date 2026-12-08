@@ -423,15 +423,10 @@ fn run_command(server: &mut Server, data: &SwitchModeData, c: Option<ClientId>) 
         return false;
     };
     let (target, fs) = match item.kind {
-        SwitchType::Session => {
-            let mut target = b"=".to_vec();
-            target.extend_from_slice(&session.name);
-            target.push(b':');
-            (
-                target,
-                find::from_session(&*server, item.session, CmdFindFlags(0)),
-            )
-        }
+        SwitchType::Session => (
+            format!("${}:", session.public_id).into_bytes(),
+            find::from_session(&*server, item.session, CmdFindFlags(0)),
+        ),
         SwitchType::Window => {
             if item.winlink < 0 {
                 return false;
@@ -439,10 +434,10 @@ fn run_command(server: &mut Server, data: &SwitchModeData, c: Option<ClientId>) 
             let Some(wl) = winlink_find_by_index(server, item.session, item.winlink) else {
                 return false;
             };
-            let mut target = b"=".to_vec();
-            target.extend_from_slice(&session.name);
-            target.extend_from_slice(format!(":{}.", item.winlink).as_bytes());
-            (target, find::from_winlink(&*server, wl, CmdFindFlags(0)))
+            (
+                format!("${}:{}.", session.public_id, item.winlink).into_bytes(),
+                find::from_winlink(&*server, wl, CmdFindFlags(0)),
+            )
         }
     };
     let command = crate::cmd::template_replace(&data.command, &target, 1);
@@ -988,5 +983,42 @@ mod tests {
                 None,
             )
             .unwrap();
+    }
+
+    #[test]
+    fn run_command_targets_empty_session_name_by_id() {
+        use crate::cmd::commands::break_pane::tests::{create_session, create_window};
+
+        let mut server = Server::default();
+        let sid = create_session(&mut server, b"");
+        let _ = create_window(&mut server, sid, 0);
+        let public_id = server.sessions.get(sid).unwrap().public_id;
+
+        for (kind, winlink, expected) in [
+            (SwitchType::Session, -1, format!("${public_id}:")),
+            (SwitchType::Window, 0, format!("${public_id}:0.")),
+        ] {
+            let mut d = data(1, 5);
+            d.command = DEFAULT_COMMAND.to_vec();
+            d.items = vec![SwitchItem {
+                kind,
+                session: sid,
+                winlink,
+                text: ByteString::default(),
+                matched: None,
+                score: 0,
+                order: 0,
+            }];
+            assert!(run_command(&mut server, &d, None));
+            let queued_id = server.queue.global.tail.unwrap();
+            let command = server
+                .queue
+                .items
+                .get(queued_id)
+                .unwrap()
+                .command()
+                .unwrap();
+            assert_eq!(command.args.get(b't'), Some(expected.as_bytes()));
+        }
     }
 }
