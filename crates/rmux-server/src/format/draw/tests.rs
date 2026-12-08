@@ -296,6 +296,77 @@ fn lists_focus_and_markers() {
 }
 
 #[test]
+fn empty_or_trimmed_list_preserves_after_text_and_ranges() {
+    assert_eq!(
+        draw_into("L#[align=left,list=on]#[nolist]A", 6, 6, 0, false).text,
+        "LA    "
+    );
+    assert_eq!(
+        draw_into(
+            "L#[align=centre,list=on]#[nolist]A#[align=right]R",
+            7,
+            7,
+            0,
+            false
+        )
+        .text,
+        "L  A  R"
+    );
+    assert_eq!(
+        draw_into("L#[align=right,list=on]#[nolist]A", 6, 6, 0, false).text,
+        "L    A"
+    );
+    assert_eq!(
+        draw_into("LL#[align=right]RR#[list=on]x#[nolist]AA", 5, 5, 0, false).text,
+        "LLRAA"
+    );
+
+    let d = draw_into(
+        "#[range=left]L#[norange]#[align=left,list=on]#[range=window|1]abcd#[norange]#[nolist]#[range=user|after]A#[norange]#[align=right]R",
+        3,
+        3,
+        0,
+        false,
+    );
+    assert_eq!(d.text, "LAR");
+    assert_eq!(d.ranges.0.len(), 2);
+    assert_eq!(
+        (
+            d.ranges.0[0].range_type,
+            d.ranges.0[0].start,
+            d.ranges.0[0].end
+        ),
+        (StyleRangeType::Left, 0, 1)
+    );
+    assert_eq!(
+        (
+            d.ranges.0[1].range_type,
+            d.ranges.0[1].start,
+            d.ranges.0[1].end
+        ),
+        (StyleRangeType::User, 1, 2)
+    );
+
+    let d = draw_into(
+        "L#[align=right,list=on]#[nolist]#[range=user|after]AB#[norange]",
+        6,
+        6,
+        0,
+        false,
+    );
+    assert_eq!(d.text, "L   AB");
+    assert_eq!(d.ranges.0.len(), 1);
+    assert_eq!(
+        (
+            d.ranges.0[0].range_type,
+            d.ranges.0[0].start,
+            d.ranges.0[0].end
+        ),
+        (StyleRangeType::User, 4, 6)
+    );
+}
+
+#[test]
 fn ranges_are_clipped_exclusive_and_offset() {
     let d = draw_into(
         "ab#[range=window|3]cd#[range=window|4]ef#[norange]g",
