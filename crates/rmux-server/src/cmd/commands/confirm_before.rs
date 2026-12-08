@@ -20,11 +20,27 @@ struct Confirmation {
     key: u8,
     default_yes: bool,
 }
+impl Confirmation {
+    fn finish(&mut self, server: &mut Server, retval: i32) {
+        let Some(item) = self.item.take() else {
+            return;
+        };
+        if let Some(c) = server
+            .queue
+            .items
+            .get(item)
+            .and_then(|i| i.client)
+            .and_then(|c| server.clients.get_mut(c))
+            .filter(|c| c.session.is_none())
+        {
+            c.retval = retval;
+        }
+        queue::continue_item(&mut server.queue, item);
+    }
+}
 impl StatusPromptInput for Confirmation {
     fn free(&mut self, server: &mut Server) {
-        if let Some(item) = self.item.take() {
-            queue::continue_item(&mut server.queue, item);
-        }
+        self.finish(server, 1);
     }
     fn fire(
         &mut self,
@@ -54,19 +70,7 @@ impl StatusPromptInput for Confirmation {
                 }
             }
         }
-        if let Some(item) = self.item.take() {
-            if let Some(c) = server
-                .queue
-                .items
-                .get(item)
-                .and_then(|i| i.client)
-                .and_then(|c| server.clients.get_mut(c))
-                .filter(|c| c.session.is_none())
-            {
-                c.retval = i32::from(!yes);
-            }
-            queue::continue_item(&mut server.queue, item);
-        }
+        self.finish(server, i32::from(!yes));
         PromptResult::Close
     }
 }
@@ -123,5 +127,37 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
         CmdReturn::Wait
     } else {
         CmdReturn::Normal
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn freeing_prompt_fails_sessionless_client() {
+        let mut server = Server::default();
+        let client = server
+            .clients
+            .insert(crate::client::Client::new(None, (0, 0)))
+            .unwrap();
+        let batch = server
+            .queue
+            .get_callback("confirm-test", Box::new(|_, _| CmdReturn::Normal))
+            .unwrap();
+        let item = batch.items[0];
+        server.queue.items.get_mut(item).unwrap().client = Some(client);
+        let mut confirm = Confirmation {
+            item: Some(item),
+            list: Rc::new(CommandList {
+                group: 0,
+                commands: Vec::new(),
+            }),
+            key: b'y',
+            default_yes: false,
+        };
+        confirm.free(&mut server);
+        assert_eq!(server.clients.get(client).unwrap().retval, 1);
+        assert!(confirm.item.is_none());
     }
 }
