@@ -45,7 +45,7 @@ use rmux_emu::input::keys::KeyPolicy;
 use rmux_tty::term::TtyCodeCode;
 use rmux_tty::tty::TtyFlags;
 use rmux_util::bytes::ByteString;
-use rmux_util::key::{KeyCode, KeyFlags, KeyMasks, KeyModifiers, SpecialKey};
+use rmux_util::key::{KeyCode, KeyCodeType, KeyFlags, KeyMasks, KeyModifiers, SpecialKey};
 use rmux_util::log_debug;
 use rmux_util::time::Timestamp;
 use std::rc::Rc;
@@ -475,15 +475,7 @@ fn is_prefix_key(key0: KeyCode, prefix: KeyCode, prefix2: KeyCode) -> bool {
 /// The mouse-move keys that never leave the prefix table
 /// (`server-client.c:1529-1534`).
 const fn is_mouse_move_key(key: KeyCode) -> bool {
-    matches!(
-        key.0,
-        SpecialKey::MOUSEMOVE_PANE
-            | SpecialKey::MOUSEMOVE_STATUS
-            | SpecialKey::MOUSEMOVE_STATUS_LEFT
-            | SpecialKey::MOUSEMOVE_STATUS_RIGHT
-            | SpecialKey::MOUSEMOVE_STATUS_DEFAULT
-            | SpecialKey::MOUSEMOVE_BORDER
-    )
+    key.is_type(KeyCodeType::Mousemove)
 }
 
 /// The five `goto` labels of `server_client_key_callback`
@@ -655,15 +647,14 @@ fn step_try_again(server: &mut Server, run: &mut KeyRun) -> KeyStep {
         return KeyStep::Done;
     }
 
+    if is_mouse_move_key(run.key) {
+        return KeyStep::Forward;
+    }
+
     // No match, try the ANY key (server-client.c:1520-1523).
     if run.key0.0 != SpecialKey::ANY {
         run.key0 = KeyCode(SpecialKey::ANY);
         return KeyStep::TryAgain;
-    }
-
-    // Movement keys never leave the prefix table (server-client.c:1529-1535).
-    if is_mouse_move_key(run.key) {
-        return KeyStep::Forward;
     }
 
     // Not in the root table, or repeating (server-client.c:1541-1552).
@@ -1558,9 +1549,10 @@ mod tests {
             prefix2
         ));
         assert!(is_mouse_move_key(KeyCode(SpecialKey::MOUSEMOVE_BORDER)));
-        assert!(!is_mouse_move_key(KeyCode(
+        assert!(is_mouse_move_key(KeyCode(
             SpecialKey::MOUSEMOVE_PANE | CTRL
         )));
+        assert!(!is_mouse_move_key(KeyCode(SpecialKey::MOUSEDOWN1_PANE)));
     }
 
     // server-client.c:112-123, 134-148, 150-155
@@ -1821,5 +1813,62 @@ mod tests {
         server.clients.get_mut(id).unwrap().message.ignore_keys = false;
         assert!(handle_key(&mut server, id, click));
         assert!(server.clients.get(id).unwrap().message.text.is_none());
+    }
+
+    #[test]
+    fn mouse_move_does_not_fire_any_binding() {
+        let mut server = Server::new();
+        let (id, _window, _pane) = attached_client(&mut server);
+        let session = server.clients.get(id).unwrap().session.unwrap();
+        let session_options = server.sessions.get(session).unwrap().options;
+        server
+            .options
+            .set_number_value(session_options, b"mouse", 1);
+        server
+            .clients
+            .get_mut(id)
+            .unwrap()
+            .flags
+            .insert(ClientFlags::STATUSOFF);
+
+        let list = crate::cmd::parse::from_string(
+            &mut server,
+            b"rename-session fired",
+            &mut crate::cmd::parse::CmdParseInput::default(),
+        )
+        .unwrap();
+        server
+            .key_bindings
+            .add(b"root", KeyCode(SpecialKey::ANY), None, false, Some(list))
+            .unwrap();
+
+        let mut pane_move = KeyEvent::new(KeyCode(SpecialKey::MOUSE));
+        pane_move.mouse.sgr_type = b'M';
+        pane_move.mouse.sgr_b = 32 | 3;
+        assert!(handle_key(&mut server, id, pane_move.clone()));
+        while queue::next(&mut server, Some(id)) != 0 {}
+        assert_eq!(server.sessions.get(session).unwrap().name.as_slice(), b"s");
+
+        server
+            .clients
+            .get_mut(id)
+            .unwrap()
+            .flags
+            .remove(ClientFlags::STATUSOFF);
+        server.sessions.get_mut(session).unwrap().statusat = 0;
+        assert!(handle_key(&mut server, id, pane_move));
+        while queue::next(&mut server, Some(id)) != 0 {}
+        assert_eq!(server.sessions.get(session).unwrap().name.as_slice(), b"s");
+
+        assert!(handle_key(
+            &mut server,
+            id,
+            KeyEvent::new(KeyCode(u64::from(b'a')))
+        ));
+        while queue::next(&mut server, Some(id)) != 0 {}
+        assert_eq!(
+            server.sessions.get(session).unwrap().name.as_slice(),
+            b"fired"
+        );
     }
 }
