@@ -93,6 +93,7 @@ pub struct ListenerState {
     pub backoff: Option<TimerId>,
     pub attached_cache: Option<bool>,
     pub flags: ClientFlags,
+    pub activated: bool,
 }
 pub fn server_add_accept(server: &mut Server, seconds: u32) {
     if let Some(token) = server.listener.token.take() {
@@ -227,6 +228,7 @@ pub fn server_start(mut startup: Startup) -> io::Result<i32> {
     hooks::build_events(&mut server);
     #[cfg(all(feature = "systemd", target_os = "linux"))]
     let (listener, activation_error) = if let Some(fd) = startup.activation_listener.take() {
+        server.listener.activated = true;
         match rmux_sys::systemd::create_listener(fd) {
             Ok((listener, path)) => {
                 server.socket_path = path;
@@ -416,6 +418,7 @@ fn server_signal(server: &mut Server, signal: i32) -> io::Result<()> {
     match signal {
         libc::SIGINT | libc::SIGTERM => shutdown(server),
         libc::SIGCHLD => child_signal(server)?,
+        libc::SIGUSR1 if server.listener.activated => {}
         libc::SIGUSR1 => {
             if let Some(token) = server.listener.token.take() {
                 server.event_loop.deregister(token);
@@ -1252,6 +1255,18 @@ mod tests {
         assert!(!server.alerts.is_pending(window));
         drain_effects(&mut server).unwrap();
         assert_eq!(server.source_file_depth, 1);
+    }
+
+    #[test]
+    fn sigusr1_keeps_socket_of_activated_server() {
+        let path = std::env::temp_dir().join(format!("rmux-sigusr1-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut server = Server::new();
+        server.socket_path = path.as_os_str().as_bytes().to_vec();
+        server.listener.activated = true;
+        server_signal(&mut server, libc::SIGUSR1).unwrap();
+        assert!(!path.exists());
+        assert!(server.listener.listener.is_none());
     }
 
     #[test]
