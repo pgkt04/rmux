@@ -380,6 +380,18 @@ pub fn lost(server: &mut Server, id: ClientId) {
     server.client_order.retain(|other| *other != id);
     log_debug!("lost client {}", client_label(server, id));
 
+    if let Some(window) = server
+        .clients
+        .get(id)
+        .and_then(|c| c.session)
+        .and_then(|s| server.sessions.get(s))
+        .and_then(|s| s.current)
+        .and_then(|wl| server.winlinks.get(wl))
+        .map(|wl| wl.window)
+    {
+        update_window_focus(server, window);
+    }
+
     crate::cmd::commands::wait_for::client_lost(server, id);
     crate::cmd::queue::next(server, Some(id));
 
@@ -942,5 +954,68 @@ mod tests {
         assert_eq!(window_offset(&server, id), (false, 0, 0, 0, 0));
         update_offset(&mut server, id);
         assert_eq!(window_offset(&server, id), (false, 0, 0, 0, 0));
+    }
+
+    #[test]
+    fn lost_sends_focus_out_to_active_pane() {
+        use crate::model::PaneFlags;
+        use crate::model::session::{session_attach, session_set_current};
+        use crate::model::spawn::SpawnFlags;
+        use crate::model::window::{window_add_pane, window_create, window_set_active_pane};
+
+        let mut server = Server::new();
+        let s = session(&mut server, b"main");
+        let w = window_create(&mut server, 80, 23, 0, 0).unwrap();
+        let wp = window_add_pane(&mut server, w, None, 0, SpawnFlags::default()).unwrap();
+        window_set_active_pane(&mut server, w, wp, false).unwrap();
+        let wl = session_attach(&mut server, s, w, 0).unwrap();
+        session_set_current(&mut server, s, Some(wl));
+        server
+            .panes
+            .get_mut(wp)
+            .unwrap()
+            .base
+            .mode
+            .insert(ScreenMode::FOCUSON);
+
+        let c1 = client(&mut server);
+        let c2 = client(&mut server);
+        set_session(&mut server, c1, Some(s));
+        set_session(&mut server, c2, Some(s));
+        assert!(server.windows.get(w).unwrap().focused);
+        assert!(
+            server
+                .panes
+                .get(wp)
+                .unwrap()
+                .flags
+                .contains(PaneFlags::FOCUSED)
+        );
+        assert_eq!(server.panes.get(wp).unwrap().output, b"\x1b[I");
+        server.panes.get_mut(wp).unwrap().output.clear();
+
+        lost(&mut server, c1);
+        assert!(server.windows.get(w).unwrap().focused);
+        assert!(
+            server
+                .panes
+                .get(wp)
+                .unwrap()
+                .flags
+                .contains(PaneFlags::FOCUSED)
+        );
+        assert!(server.panes.get(wp).unwrap().output.is_empty());
+
+        lost(&mut server, c2);
+        assert!(!server.windows.get(w).unwrap().focused);
+        assert!(
+            !server
+                .panes
+                .get(wp)
+                .unwrap()
+                .flags
+                .contains(PaneFlags::FOCUSED)
+        );
+        assert_eq!(server.panes.get(wp).unwrap().output, b"\x1b[O");
     }
 }
