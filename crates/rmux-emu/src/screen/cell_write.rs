@@ -216,7 +216,7 @@ impl ScreenWriteCtx<'_> {
                 HangulJamoState::Choseong => return false,
                 HangulJamoState::Composable => {}
                 HangulJamoState::NotHangulJamo => {
-                    if should_combine(&last.data, data) || should_combine(data, &last.data) {
+                    if should_combine(data, &last.data) {
                         force_wide = true;
                     } else if !has_zwj(&last.data) {
                         return false;

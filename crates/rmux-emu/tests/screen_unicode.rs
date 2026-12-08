@@ -455,7 +455,6 @@ fn zwj_modifier_and_regional_pairs_use_pinned_combination_rules() {
         ),
         (vec![("👋", 1), ("🏻", 2)], "👋🏻", 2),
         (vec![("☝", 1), ("🏻", 2)], "☝🏻", 2),
-        (vec![("🏻", 2), ("👋", 1)], "🏻👋", 2),
         (vec![("🇩", 1), ("🇪", 1)], "🇩🇪", 2),
     ] {
         let mut registry = HyperlinkRegistry::new();
@@ -479,6 +478,33 @@ fn zwj_modifier_and_regional_pairs_use_pinned_combination_rules() {
         assert_eq!(ctx.screen.cx, width);
         ctx.finish();
     }
+}
+
+#[test]
+fn skin_tone_modifier_only_combines_with_preceding_emoji() {
+    let mut registry = HyperlinkRegistry::new();
+    let mut s = screen(12, &mut registry);
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut s,
+        &mut sink,
+        ScreenWritePolicy::default(),
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cell(&cell("🏻", 2));
+    ctx.cell(&cell("👋", 1));
+    assert_eq!(
+        ctx.screen.grid.view_get_cell(0, 0).data.bytes(),
+        "🏻".as_bytes()
+    );
+    assert_eq!(
+        ctx.screen.grid.view_get_cell(2, 0).data.bytes(),
+        "👋".as_bytes()
+    );
+    assert_eq!(ctx.screen.cx, 3);
+    ctx.finish();
 }
 
 #[test]
