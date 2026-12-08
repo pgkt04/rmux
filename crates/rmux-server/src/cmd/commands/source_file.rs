@@ -69,23 +69,22 @@ impl SourceFileState {
             None => server.source_file_depth = server.source_file_depth.saturating_sub(1),
             Some(client) => client.source_file_depth = client.source_file_depth.saturating_sub(1),
         }
-        let mut causes = CfgState {
-            causes: std::mem::take(&mut server.cfg.causes),
-            ..CfgState::default()
-        };
-        causes.print_causes(server, item);
-        server.cfg.causes.extend(causes.causes);
+        if server.cfg.finished {
+            let mut causes = CfgState {
+                causes: std::mem::take(&mut server.cfg.causes),
+                ..CfgState::default()
+            };
+            causes.print_causes(server, item);
+            server.cfg.causes.extend(causes.causes);
+        }
         self.free(server);
         CmdReturn::Normal
     }
 
     /// `cmd_source_file_complete` (`cmd-source-file.c:96-113`).
     fn complete(self, server: &mut Server) {
-        if !server.cfg.finished {
-            self.free(server);
-            return;
-        }
-        if self.retval == CmdReturn::Error
+        if server.cfg.finished
+            && self.retval == CmdReturn::Error
             && let Some(client) = self.client.and_then(|c| server.clients.get_mut(c))
             && client.session.is_none()
         {
@@ -248,6 +247,23 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depth_drops_while_configuration_loads() {
+        let mut server = Server::new();
+        assert!(!server.cfg.finished);
+        let list = crate::cmd::parse::CommandParser::parse_from_string(
+            &mut server,
+            b"source-file -q /nonexistent/rmux-depth-test",
+        )
+        .unwrap();
+        for _ in 0..DEPTH_LIMIT + 1 {
+            let batch = server.queue.get_command(list.clone(), None).unwrap();
+            queue::append(&mut server, None, batch).unwrap();
+            while queue::next(&mut server, None) != 0 {}
+        }
+        assert_eq!(server.source_file_depth, 0);
+    }
 
     #[test]
     fn quote_for_glob_escapes_ascii_punctuation_only() {
