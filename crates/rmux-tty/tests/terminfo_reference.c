@@ -221,6 +221,7 @@ static const struct { const char *name; int kind; } codes[] = {
     {"kUP6", 1},
     {"kUP7", 1},
     {"Ms", 1},
+    {"ncv", 2},
     {"Nobr", 1},
     {"ol", 1},
     {"op", 1},

@@ -532,6 +532,73 @@ fn attribute_order_reset_ax_and_underline_cache() {
 }
 
 #[test]
+fn ncv_clears_incompatible_attributes_with_colours() {
+    let (mut tty, _master, mut state) = fixture();
+    tty.opts.default_terminal = ByteString::from("tmux-256color");
+    let mut ncv_caps = caps();
+    ncv_caps.push(ByteString::from("ncv=18"));
+    tty.term = Some(
+        TtyTerm::create(
+            &mut state,
+            b"fixture",
+            &ncv_caps,
+            &mut tty.host,
+            &tty.opts,
+            None,
+        )
+        .unwrap(),
+    );
+    let default_colours = GridCell {
+        attr: A::UNDERSCORE | A::DIM | A::BRIGHT,
+        ..DEFAULT_CELL
+    };
+    tty.attributes(&mut state, &default_colours, None);
+    assert_eq!(bytes(&mut tty), b"Bdu");
+
+    tty.attributes(&mut state, &DEFAULT_CELL, None);
+    bytes(&mut tty);
+
+    let with_fg = GridCell {
+        attr: A::UNDERSCORE_2 | A::DIM | A::BRIGHT | A::STRIKETHROUGH,
+        fg: Colour(1),
+        ..DEFAULT_CELL
+    };
+    tty.attributes(&mut state, &with_fg, None);
+    assert_eq!(bytes(&mut tty), b"<f1>Bx");
+
+    tty.attributes(&mut state, &DEFAULT_CELL, None);
+    bytes(&mut tty);
+
+    tty.term_mut().apply(b"ncv=33150", false, TtyTermFlags(0));
+    let all_with_bg = GridCell {
+        attr: A::BRIGHT
+            | A::DIM
+            | A::ITALICS
+            | A::UNDERSCORE
+            | A::BLINK
+            | A::REVERSE
+            | A::HIDDEN
+            | A::STRIKETHROUGH
+            | A::OVERLINE
+            | A::CHARSET,
+        bg: Colour(2),
+        ..DEFAULT_CELL
+    };
+    tty.attributes(&mut state, &all_with_bg, None);
+    assert_eq!(bytes(&mut tty), b"<b2>xt");
+
+    tty.attributes(&mut state, &DEFAULT_CELL, None);
+    bytes(&mut tty);
+
+    let bright_fg_downgraded = GridCell {
+        fg: Colour(91),
+        ..DEFAULT_CELL
+    };
+    tty.attributes(&mut state, &bright_fg_downgraded, None);
+    assert_eq!(bytes(&mut tty), b"<f1>");
+}
+
+#[test]
 fn colour_downgrade_tables_palette_theme_and_fallback() {
     let (mut tty, _master, mut state) = fixture();
     for colours in [8, 16, 256] {
