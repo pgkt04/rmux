@@ -96,26 +96,38 @@ impl ScreenWriteCtx<'_> {
             return;
         }
         let mut item = std::mem::take(&mut self.item);
-        let x = self.screen.cx;
+        let start = self.screen.cx;
         let y = self.screen.cy;
-        item.x = x;
         let used = item.used;
+        let end = start + used;
         let gc = item.gc;
+        item.x = start;
         self.insert_item(y, item);
-        let mut bx = x;
-        if x != 0 {
+        let sx = self.screen.grid.sx();
+        for px in [start, end] {
+            if px >= sx {
+                continue;
+            }
+            let mut cell = self.screen.grid.view_get_cell(px, y);
+            if !cell.flags.contains(GridCellFlags::PADDING) {
+                continue;
+            }
+            let mut bx = px;
             while bx > 0 {
-                let c = self.screen.grid.view_get_cell(bx, y);
-                if !c.flags.contains(GridCellFlags::PADDING) {
+                bx -= 1;
+                cell = self.screen.grid.view_get_cell(bx, y);
+                if !cell.flags.contains(GridCellFlags::PADDING) {
                     break;
                 }
-                self.clear_cell(bx, y);
-                bx -= 1;
             }
-            if bx != x {
-                let c = self.screen.grid.view_get_cell(bx, y);
-                if c.data.width > 1 || c.flags.contains(GridCellFlags::PADDING) {
-                    self.clear_cell(bx, y);
+            let ex = bx + u32::from(cell.data.width);
+            self.clear_padding(px);
+            if !cell.flags.contains(GridCellFlags::TAB) {
+                if bx < start {
+                    self.insert_clears(bx, start - bx);
+                }
+                if ex > end {
+                    self.insert_clears(end, ex - end);
                 }
             }
         }
@@ -125,30 +137,15 @@ impl ScreenWriteCtx<'_> {
                 .images
                 .as_deref_mut()
                 .expect("image registry")
-                .check_area(owner, x, y, used, 1);
+                .check_area(owner, start, y, used, 1);
             self.image_redraw(changed);
         }
         let mut row = std::mem::take(&mut self.screen.write_list[y as usize].data);
         self.screen
             .grid
-            .view_set_cells(x, y, &gc, &row[x as usize..(x + used) as usize]);
+            .view_set_cells(start, y, &gc, &row[start as usize..end as usize]);
         self.screen.write_list[y as usize].data = std::mem::take(&mut row);
-        if bx != x {
-            self.insert_clears(bx, x - bx);
-        }
-        self.set_cursor(Some(x + used), None);
-        let mut xx = self.screen.cx;
-        while xx < self.screen.grid.sx() {
-            let c = self.screen.grid.view_get_cell(xx, y);
-            if !c.flags.contains(GridCellFlags::PADDING) {
-                break;
-            }
-            self.clear_cell(xx, y);
-            xx += 1;
-        }
-        if xx != self.screen.cx {
-            self.insert_clears(self.screen.cx, xx - self.screen.cx);
-        }
+        self.set_cursor(Some(end), None);
     }
     pub fn collect_add(&mut self, gc: &GridCell) {
         let width = self.screen.grid.sx();

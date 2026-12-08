@@ -283,45 +283,41 @@ impl ScreenWriteCtx<'_> {
         if px >= sx {
             return false;
         }
-        if !self
-            .screen
-            .grid
-            .view_get_cell(px, y)
-            .flags
-            .contains(GridCellFlags::PADDING)
-        {
+        let mut gc = self.screen.grid.view_get_cell(px, y);
+        if !gc.flags.contains(GridCellFlags::PADDING) {
             return false;
         }
-
         let mut xx = px;
         while xx > 0 {
-            if !self
-                .screen
-                .grid
-                .view_get_cell(xx - 1, y)
-                .flags
-                .contains(GridCellFlags::PADDING)
-            {
-                xx -= 1;
-                break;
-            }
             xx -= 1;
-        }
-
-        self.clear_cell(xx, y);
-        xx += 1;
-        while xx < sx {
-            if !self
-                .screen
-                .grid
-                .view_get_cell(xx, y)
-                .flags
-                .contains(GridCellFlags::PADDING)
-            {
+            gc = self.screen.grid.view_get_cell(xx, y);
+            if !gc.flags.contains(GridCellFlags::PADDING) {
                 break;
             }
-            self.clear_cell(xx, y);
+        }
+        let tab = gc.flags.contains(GridCellFlags::TAB);
+        let blank = if tab {
+            let mut blank = gc;
+            blank.flags.remove(GridCellFlags::TAB);
+            blank.data = Utf8Data::set(b' ');
+            blank
+        } else {
+            DEFAULT_CELL
+        };
+        loop {
+            if tab {
+                self.screen.grid.view_set_cell(xx, y, &blank);
+            } else {
+                self.clear_cell(xx, y);
+            }
             xx += 1;
+            if xx == sx {
+                break;
+            }
+            gc = self.screen.grid.view_get_cell(xx, y);
+            if !gc.flags.contains(GridCellFlags::PADDING) {
+                break;
+            }
         }
         true
     }

@@ -1,5 +1,5 @@
 // Ported from tmux screen-write.c @ 8f25579c
-use rmux_emu::cell::{DEFAULT_CELL, GridCell};
+use rmux_emu::cell::{DEFAULT_CELL, GridAttributes, GridCell, GridCellFlags};
 use rmux_emu::colour::Colour;
 use rmux_emu::hyperlinks::HyperlinkRegistry;
 use rmux_emu::screen::write::{
@@ -7,6 +7,7 @@ use rmux_emu::screen::write::{
     TtySink,
 };
 use rmux_emu::screen::{Screen, ScreenMode, ScreenResetPolicy};
+use rmux_util::utf8::Utf8Data;
 use std::ops::Range;
 #[derive(Default)]
 struct Recorder {
@@ -380,6 +381,84 @@ fn sync_controls_are_noops_for_screen_only_routing() {
     }
     assert!(sink.calls.iter().any(|(s, _)| s == "X"));
     assert!(sink.effects.is_empty());
+    screen
+        .release(
+            &mut reg,
+            #[cfg(feature = "sixel")]
+            None,
+        )
+        .unwrap();
+}
+
+#[test]
+fn cutting_tab_preserves_attributes_and_skips_clears() {
+    let mut reg = HyperlinkRegistry::new();
+    let mut screen = Screen::new(10, 2, 0, ScreenResetPolicy::default(), &mut reg).unwrap();
+    let mut sink = Recorder {
+        visible: true,
+        ..Recorder::default()
+    };
+    let mut tab = DEFAULT_CELL;
+    tab.attr = GridAttributes::UNDERSCORE | GridAttributes::REVERSE;
+    tab.flags = GridCellFlags::FG256;
+    tab.fg = Colour(1);
+    tab.bg = Colour(2);
+    tab.us = Colour(3);
+    tab.set_tab(5);
+    let mut expected = tab;
+    expected.flags.remove(GridCellFlags::TAB);
+    expected.data = Utf8Data::set(b' ');
+
+    {
+        let mut w = ScreenWriteCtx::start(
+            &mut screen,
+            &mut sink,
+            ScreenWritePolicy::default(),
+            &mut reg,
+            #[cfg(feature = "sixel")]
+            None,
+        );
+        w.cell(&tab);
+        w.cursormove(0, 1, false);
+        w.cell(&tab);
+        w.finish();
+    }
+    sink.calls.clear();
+
+    {
+        let mut w = ScreenWriteCtx::start(
+            &mut screen,
+            &mut sink,
+            ScreenWritePolicy::default(),
+            &mut reg,
+            #[cfg(feature = "sixel")]
+            None,
+        );
+        w.cursormove(2, 0, false);
+        w.collect_add(&ascii(b'X'));
+        w.collect_end();
+        w.cursormove(2, 1, false);
+        let mut wide = DEFAULT_CELL;
+        wide.data = Utf8Data::from_wc('界' as u32).unwrap();
+        w.cell(&wide);
+        w.finish();
+    }
+
+    for x in [0, 1, 3, 4] {
+        assert_eq!(screen.grid.view_get_cell(x, 0), expected, "row 0 col {x}");
+    }
+    assert_eq!(screen.grid.view_get_cell(2, 0).data.bytes(), b"X");
+    assert!(
+        !sink
+            .calls
+            .iter()
+            .any(|(name, _)| name.starts_with("clear:")),
+        "unexpected clear draws: {:?}",
+        sink.calls
+    );
+    for x in [0, 1, 4] {
+        assert_eq!(screen.grid.view_get_cell(x, 1), expected, "row 1 col {x}");
+    }
     screen
         .release(
             &mut reg,

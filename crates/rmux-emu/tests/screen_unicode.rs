@@ -643,7 +643,7 @@ fn overwriting_every_tab_padding_column_retains_distinct_backgrounds() {
                 if x == overwrite {
                     Colour::DEFAULT
                 } else {
-                    Colour(x as i32 + 1)
+                    tab.bg
                 }
             );
         }
