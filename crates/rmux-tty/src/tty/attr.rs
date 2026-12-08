@@ -85,6 +85,9 @@ impl Tty {
                 if let Some(c) = palette.get(adjusted.bg) {
                     adjusted.bg = c;
                 }
+                if let Some(c) = palette.get(adjusted.us) {
+                    adjusted.us = c;
+                }
             }
         }
         adjusted.fg = self.map_theme_colour(adjusted.fg);
