@@ -485,8 +485,8 @@ fn with_store<R>(
 }
 
 /// `options_push_changes` plus the server-side application.
-fn push(server: &mut Server, name: &[u8]) {
-    let changes = push_changes(name);
+fn push(server: &mut Server, oo: OptionsId, name: &[u8]) {
+    let changes = push_changes(oo, name);
     crate::server::run::apply_option_changes(server, changes);
 }
 
@@ -1766,7 +1766,7 @@ enum PromptKind {
 #[derive(Default)]
 struct Followup {
     events: Vec<ByteString>,
-    pushes: Vec<ByteString>,
+    pushes: Vec<(OptionsId, ByteString)>,
     rebuild: bool,
     status: Option<ByteString>,
     prompt: Option<PromptRequest>,
@@ -1776,8 +1776,8 @@ fn apply_followup(server: &mut Server, mode: ModeId, c: Option<ClientId>, follow
     for name in followup.events {
         hooks::add_event(server, &name);
     }
-    for name in followup.pushes {
-        push(server, &name);
+    for (oo, name) in followup.pushes {
+        push(server, oo, &name);
     }
     if let Some(text) = followup.status {
         status_text(server, c, &text);
@@ -1960,7 +1960,7 @@ fn set_option_value(
     if item.option_type == CustomizeOptionType::Hooks && name.first() == Some(&b'@') {
         followup.events.push(name.clone());
     }
-    followup.pushes.push(name);
+    followup.pushes.push((oo, name));
     Ok(())
 }
 
@@ -2064,7 +2064,7 @@ fn add_option_fire(
     if item.option_type == CustomizeOptionType::Hooks {
         followup.events.push(name.clone());
     }
-    followup.pushes.push(name);
+    followup.pushes.push((oo, name));
     followup.rebuild = true;
 }
 
@@ -2145,7 +2145,7 @@ fn set_array_key_fire(
     });
     match result {
         Ok(true) => {
-            followup.pushes.push(name);
+            followup.pushes.push((oo, name));
             followup.rebuild = true;
         }
         Ok(false) => {}
@@ -2225,7 +2225,13 @@ fn unset_environment(
 }
 
 /// `window_customize_unset_option`.
-fn unset_option(server: &mut Server, state: &mut CustomizeState, idx: u32, item: &CustomizeItem) {
+fn unset_option(
+    server: &mut Server,
+    state: &mut CustomizeState,
+    idx: u32,
+    item: &CustomizeItem,
+    followup: &mut Followup,
+) {
     let backend = &state.backend;
     if check_item(server, &backend.fs, backend.wp, item).is_none() {
         return;
@@ -2244,13 +2250,23 @@ fn unset_option(server: &mut Server, state: &mut CustomizeState, idx: u32, item:
         .as_ref()
         .and_then(|k| OptionsArrayKey::parse(k).ok());
     let name = item.name.clone();
-    with_store(server, |store, ctx, freed| {
-        let _ = store.remove_or_default(owner, &name, key.as_ref(), &mut *ctx.parser, freed);
+    let ok = with_store(server, |store, ctx, freed| {
+        store
+            .remove_or_default(owner, &name, key.as_ref(), &mut *ctx.parser, freed)
+            .is_ok()
     });
+    if ok {
+        followup.pushes.push((owner, name));
+    }
 }
 
 /// `window_customize_reset_option`: remove from the owner and every parent.
-fn reset_option(server: &mut Server, state: &CustomizeState, item: &CustomizeItem) {
+fn reset_option(
+    server: &mut Server,
+    state: &CustomizeState,
+    item: &CustomizeItem,
+    followup: &mut Followup,
+) {
     let backend = &state.backend;
     if check_item(server, &backend.fs, backend.wp, item).is_none() {
         return;
@@ -2259,15 +2275,20 @@ fn reset_option(server: &mut Server, state: &CustomizeState, item: &CustomizeIte
         return;
     }
     let mut oo = item.oo;
+    let mut changed = None;
     let name = item.name.clone();
     with_store(server, |store, ctx, freed| {
         while let Some(id) = oo {
             if store.get_only(id, &name).is_some() {
                 let _ = store.remove_or_default(id, &name, None, &mut *ctx.parser, freed);
+                changed = Some(id);
             }
             oo = store.parent(id);
         }
     });
+    if let Some(changed) = changed {
+        followup.pushes.push((changed, name));
+    }
 }
 
 /// `window_customize_unset_key`.
@@ -2319,14 +2340,13 @@ fn change_item(server: &mut Server, state: &mut CustomizeState, idx: u32, follow
             unset_environment(server, state, idx, &item)
         }
         (CustomizeChange::Unset, CustomizeItemType::Option) => {
-            unset_option(server, state, idx, &item)
+            unset_option(server, state, idx, &item, followup)
         }
         (CustomizeChange::Reset, CustomizeItemType::Key) => reset_key(server, state, idx, &item),
-        (CustomizeChange::Reset, CustomizeItemType::Option) => reset_option(server, state, &item),
+        (CustomizeChange::Reset, CustomizeItemType::Option) => {
+            reset_option(server, state, &item, followup)
+        }
         (CustomizeChange::Reset, CustomizeItemType::Environment) => {}
-    }
-    if item.kind == CustomizeItemType::Option {
-        followup.pushes.push(item.name);
     }
 }
 
@@ -2362,6 +2382,7 @@ fn set_option(
     idx: u32,
     global: bool,
     pane: bool,
+    followup: &mut Followup,
 ) -> Option<PromptRequest> {
     let item = state.backend.items.get(idx as usize)?.clone();
     let fs = check_item(server, &state.backend.fs, state.backend.wp, &item)?;
@@ -2390,6 +2411,7 @@ fn set_option(
             server
                 .options
                 .set_number_value(oo, &name, i64::from(flag == 0));
+            followup.pushes.push((oo, name));
             None
         }
         Some(OptionsTableType::Choice) => {
@@ -2401,6 +2423,7 @@ fn set_option(
                 choice + 1
             };
             server.options.set_number_value(oo, &name, next as i64);
+            followup.pushes.push((oo, name));
             None
         }
         _ => {
@@ -2811,20 +2834,15 @@ fn key_impl(
                         followup.prompt = set_environment(server, state, idx, false)
                     }
                     _ => {
-                        followup.prompt = set_option(server, state, idx, false, true);
-                        followup
-                            .pushes
-                            .push(item.map(|i| i.name).unwrap_or_default());
+                        followup.prompt =
+                            set_option(server, state, idx, false, true, &mut followup);
                     }
                 }
                 followup.rebuild = true;
             }
             k if k == u64::from(b'w') => {
                 if let (Some(idx), Some(CustomizeItemType::Option)) = (current, kind) {
-                    followup.prompt = set_option(server, state, idx, false, false);
-                    followup
-                        .pushes
-                        .push(item.map(|i| i.name).unwrap_or_default());
+                    followup.prompt = set_option(server, state, idx, false, false, &mut followup);
                     followup.rebuild = true;
                 }
             }
@@ -2838,10 +2856,8 @@ fn key_impl(
                         followup.prompt = set_environment(server, state, idx, true)
                     }
                     _ => {
-                        followup.prompt = set_option(server, state, idx, true, false);
-                        followup
-                            .pushes
-                            .push(item.map(|i| i.name).unwrap_or_default());
+                        followup.prompt =
+                            set_option(server, state, idx, true, false, &mut followup);
                     }
                 }
                 followup.rebuild = true;
@@ -2929,8 +2945,8 @@ fn key_impl(
     for name in std::mem::take(&mut followup.events) {
         hooks::add_event(server, &name);
     }
-    for name in std::mem::take(&mut followup.pushes) {
-        push(server, &name);
+    for (oo, name) in std::mem::take(&mut followup.pushes) {
+        push(server, oo, &name);
     }
     let do_rebuild = std::mem::take(&mut followup.rebuild);
     with_state(server, id, |server, state, screen| {
@@ -3437,7 +3453,10 @@ mod tests {
         let mut followup = Followup::default();
         set_array_key_fire(&mut s, &item, b"2", &fs, mode.owner, &mut followup);
         assert!(followup.rebuild);
-        assert_eq!(followup.pushes, [ByteString::from("after-new-session")]);
+        assert_eq!(
+            followup.pushes,
+            [(gs, ByteString::from("after-new-session"))]
+        );
         let o = s.options.get_only(gs, b"after-new-session").unwrap();
         assert!(o.array_get(&OptionsArrayKey::Index(0)).is_none());
         assert_eq!(

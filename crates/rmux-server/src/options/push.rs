@@ -3,9 +3,10 @@
 //! (G14) applies each `OptionsChange` in sequence with the iteration order
 //! named on the variant; the plan itself touches no server state.
 
+use crate::ids::OptionsId;
 use rmux_util::bytes::ByteString;
 
-/// One side effect of `options_push_changes(name)` (`options.c:1358-1476`).
+/// One side effect of `options_push_changes(oo, name)` (`options.c:1358-1476`).
 /// Collections iterate in C container order: clients in attach order,
 /// windows by id, panes by id, sessions by name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,8 +29,8 @@ pub enum OptionsChange {
     StatusTimerStartAll,
     /// `redraw_invalidate_all_scenes()`
     RedrawInvalidateAllScenes,
-    /// `alerts_reset_all()`
-    AlertsResetAll,
+    /// `alerts_reset(w)` for affected windows of `oo`
+    AlertsReset(OptionsId),
     /// For every pane: set `PANE_STYLECHANGED|PANE_THEMECHANGED`.
     PaneStyleAndThemeChanged,
     /// For every pane: set `PANE_STYLECHANGED`.
@@ -96,7 +97,6 @@ const STEPS: &[(&[u8], OptionsChange)] = &[
         b"pane-scrollbars-style",
         OptionsChange::RedrawInvalidateAllScenes,
     ),
-    (b"monitor-silence", OptionsChange::AlertsResetAll),
     (b"window-style", OptionsChange::PaneStyleAndThemeChanged),
     (
         b"window-active-style",
@@ -123,18 +123,24 @@ const ALWAYS: [OptionsChange; 3] = [
     OptionsChange::ClientRedrawWithSession,
 ];
 
-/// `options_push_changes(name)`: the effects to apply, in order. The
+/// `options_push_changes(oo, name)`: the effects to apply, in order. The
 /// `PaneStyleChanged` step for `@` names sits between the window-style and
 /// `pane-colours` rows (`options.c:1429-1432`).
-pub fn push_changes(name: &[u8]) -> Vec<OptionsChange> {
+pub fn push_changes(oo: OptionsId, name: &[u8]) -> Vec<OptionsChange> {
     let mut out = Vec::with_capacity(6);
     rmux_util::log_debug!("options_push_changes: {}", ByteString::from(name));
     if name == b"theme" || name.starts_with(b"dark-theme-") || name.starts_with(b"light-theme-") {
         out.push(OptionsChange::ClientThemeColours);
     }
+    let silence = name == b"monitor-silence";
+    let mut silence_done = false;
     let user = name.first() == Some(&b'@');
     let mut user_done = false;
     for (step_name, change) in STEPS {
+        if silence && !silence_done && *change == OptionsChange::PaneStyleAndThemeChanged {
+            out.push(OptionsChange::AlertsReset(oo));
+            silence_done = true;
+        }
         if user && !user_done && *change == OptionsChange::PanePaletteFromOption {
             out.push(OptionsChange::PaneStyleChanged);
             user_done = true;
@@ -151,9 +157,14 @@ pub fn push_changes(name: &[u8]) -> Vec<OptionsChange> {
 mod tests {
     use super::OptionsChange::*;
     use super::*;
+    use crate::ids::ArenaId;
+
+    fn owner() -> OptionsId {
+        OptionsId::from_parts(0, 0)
+    }
 
     fn plan(name: &str) -> Vec<OptionsChange> {
-        push_changes(name.as_bytes())
+        push_changes(owner(), name.as_bytes())
     }
 
     #[test]
@@ -213,7 +224,7 @@ mod tests {
             plan("pane-scrollbars-timeout"),
             one(RedrawInvalidateAllScenes)
         );
-        assert_eq!(plan("monitor-silence"), one(AlertsResetAll));
+        assert_eq!(plan("monitor-silence"), one(AlertsReset(owner())));
         assert_eq!(plan("window-style"), one(PaneStyleAndThemeChanged));
         assert_eq!(plan("window-active-style"), one(PaneStyleAndThemeChanged));
         assert_eq!(plan("pane-colours"), one(PanePaletteFromOption));

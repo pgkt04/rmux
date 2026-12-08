@@ -206,7 +206,27 @@ pub fn apply_option_changes(server: &mut Server, changes: Vec<OptionsChange>) {
             OptionsChange::RedrawInvalidateAllScenes => {
                 crate::ui::redraw::redraw_invalidate_all_scenes(server)
             }
-            OptionsChange::AlertsResetAll => model::alerts::alerts_reset_all(server),
+            OptionsChange::AlertsReset(oo) => {
+                if oo == server.options.global_w {
+                    for window in windows(server) {
+                        let options = server.windows.get(window).expect("window order").options;
+                        if server
+                            .options
+                            .get_only(options, b"monitor-silence")
+                            .is_none()
+                        {
+                            model::alerts::alerts_reset(server, window);
+                        }
+                    }
+                } else {
+                    for window in windows(server) {
+                        if server.windows.get(window).expect("window order").options == oo {
+                            model::alerts::alerts_reset(server, window);
+                            break;
+                        }
+                    }
+                }
+            }
             OptionsChange::PaneStyleAndThemeChanged => {
                 for pane in panes(server) {
                     server
@@ -1352,5 +1372,50 @@ mod tests {
         assert_eq!(server.source_file_depth, 1);
         drain_effects(&mut server).unwrap();
         assert_eq!(server.source_file_depth, 1);
+    }
+    #[test]
+    fn monitor_silence_only_resets_affected_windows() {
+        use crate::cmd::commands::{
+            break_pane::tests::{create_session, create_window, item, source},
+            set_option,
+        };
+        use crate::cmd::parse::CommandParser;
+        let mut server = Server::new();
+        let s = create_session(&mut server, b"silence");
+        let (w1, wl1, p1) = create_window(&mut server, s, 0);
+        let (w2, wl2, p2) = create_window(&mut server, s, 1);
+        let run = |server: &mut Server, wl, p, cmd: &[u8]| {
+            let list = CommandParser::parse_from_string(server, cmd).unwrap();
+            let target = source(server, wl, p);
+            let q = item(server, target, target);
+            assert_eq!(
+                set_option::execute(server, &list.commands[0], q),
+                queue::CmdReturn::Normal
+            );
+        };
+        let key1 = window_timer_key(w1, false);
+        let key2 = window_timer_key(w2, false);
+
+        run(&mut server, wl1, p1, b"set-option -w monitor-silence 10");
+        run(&mut server, wl2, p2, b"set-option -w monitor-silence 20");
+        let t1 = server.runtime_timers[&key1];
+        let t2 = server.runtime_timers[&key2];
+
+        run(&mut server, wl1, p1, b"set-option -w monitor-silence 30");
+        assert_ne!(server.runtime_timers[&key1], t1);
+        assert_eq!(server.runtime_timers[&key2], t2);
+
+        let t1 = server.runtime_timers[&key1];
+        run(&mut server, wl2, p2, b"set-option -uw monitor-silence");
+        assert_eq!(server.runtime_timers[&key1], t1);
+        assert!(!server.runtime_timers.contains_key(&key2));
+
+        run(&mut server, wl1, p1, b"set-option -gw monitor-silence 15");
+        assert_eq!(server.runtime_timers[&key1], t1);
+        let t2 = server.runtime_timers[&key2];
+
+        run(&mut server, wl1, p1, b"set-option -gw monitor-silence 25");
+        assert_eq!(server.runtime_timers[&key1], t1);
+        assert_ne!(server.runtime_timers[&key2], t2);
     }
 }
