@@ -1,6 +1,6 @@
 // Ported from tmux screen-write.c @ 8f25579c
 use super::borders::border_cell;
-use super::write::{DrawCommand, ScreenWriteCtx};
+use super::write::{DrawCommand, DrawSnapshot, ScreenWriteCtx};
 use super::{BorderCell, BoxLines, Screen, ScreenMode};
 use crate::cell::{DEFAULT_CELL, GridAttributes, GridCell, GridCellFlags};
 use crate::colour::Colour;
@@ -188,12 +188,9 @@ impl ScreenWriteCtx<'_> {
                 self.screen
                     .grid
                     .view_set_cell(self.screen.cx, self.screen.cy, &cell);
-                if !self.fully_visible(self.screen.cx, self.screen.cy, 1) {
-                    break;
-                }
                 snapshot.wrapped = false;
                 snapshot.invalidate_cursor = false;
-                self.emit(DrawCommand::Cell(&cell), snapshot);
+                self.fast_copy_cell(cell, snapshot);
                 snapshot.old_cx += 1;
                 self.screen.cx += 1;
             }
@@ -201,6 +198,33 @@ impl ScreenWriteCtx<'_> {
         }
         self.screen.cx = cx;
         self.screen.cy = cy;
+    }
+
+    fn fast_copy_cell(&mut self, mut cell: GridCell, snapshot: DrawSnapshot) {
+        if cell.flags.contains(GridCellFlags::PADDING) {
+            return;
+        }
+        let width = u32::from(cell.data.width).max(1);
+        let (x, y) = (self.screen.cx, self.screen.cy);
+        let visible = (0..width)
+            .filter(|&i| self.fully_visible(x + i, y, 1))
+            .count() as u32;
+        if visible == 0 {
+            return;
+        }
+        if visible == width {
+            self.emit(DrawCommand::Cell(&cell), snapshot);
+            return;
+        }
+        cell.data = Utf8Data::set(b' ');
+        cell.flags.remove(GridCellFlags::TAB);
+        for i in 0..width {
+            if self.fully_visible(x + i, y, 1) {
+                let mut positioned = snapshot;
+                positioned.old_cx += i;
+                self.emit(DrawCommand::Cell(&cell), positioned);
+            }
+        }
     }
 
     pub fn preview(&mut self, src: &Screen, nx: u32, ny: u32) {
