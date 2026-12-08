@@ -431,7 +431,10 @@ pub fn resize(server: &mut Server, mode: ModeId, sx: u32, sy: u32) {
     let gd = &d.backing.screen().grid;
     d.oy = d.oy.min(gd.hsize().saturating_add(d.cy));
     let (mut cx, mut ay) = (d.cx, gd.hsize() + d.cy - d.oy);
-    let wrapped = (gd.sx() != sx).then(|| gd.wrap_position(cx, ay));
+    let wrapped = (gd.sx() != sx).then(|| {
+        d.my = d.my.min(gd.hsize() + gd.sy() - 1);
+        (gd.wrap_position(cx, ay), gd.wrap_position(d.mx, d.my))
+    });
     d.backing.screen_mut().resize_cursor(
         sx,
         sy,
@@ -441,8 +444,10 @@ pub fn resize(server: &mut Server, mode: ModeId, sx: u32, sy: u32) {
         #[cfg(feature = "sixel")]
         None,
     );
-    if let Some((wx, wy)) = wrapped {
-        (cx, ay) = d.backing.screen().grid.unwrap_position(wx, wy);
+    if let Some(((wx, wy), (mwx, mwy))) = wrapped {
+        let gd = &d.backing.screen().grid;
+        (cx, ay) = gd.unwrap_position(wx, wy);
+        (d.mx, d.my) = gd.unwrap_position(mwx, mwy);
     }
     let h = d.backing.screen().grid.hsize();
     d.cx = cx;
@@ -1166,6 +1171,30 @@ mod tests {
         let out = drain(&mut server);
         assert!(out.windows(3).any(|w| w == b"NEW"), "{out:?}");
         crate::model::pane::pane_reset_mode(&mut server, pane).unwrap();
+    }
+    #[test]
+    fn resize_reflow_keeps_mark_on_same_character_and_clamps_stale_mark() {
+        let (mut server, mode) = live_mode();
+        let d = data_mut(&mut server, mode).unwrap();
+        let backing = d.backing.screen_mut();
+        row(backing, 0, b"abcdefgh");
+        backing
+            .grid
+            .get_line_mut(0)
+            .flags
+            .insert(GridLineFlags::WRAPPED);
+        row(backing, 1, b"ij");
+        (d.mx, d.my) = (1, 1);
+        resize(&mut server, mode, 4, 3);
+        let d = data(&server, mode).unwrap();
+        let cell = d.backing.screen().grid.get_cell(d.mx, d.my);
+        assert_eq!(cell.data.data[0], b'j');
+        data_mut(&mut server, mode).unwrap().my = 100;
+        resize(&mut server, mode, 8, 3);
+        let d = data(&server, mode).unwrap();
+        let g = &d.backing.screen().grid;
+        assert_eq!(d.my, g.hsize() + g.sy() - 1);
+        crate::model::pane::pane_reset_mode(&mut server, mode.owner).unwrap();
     }
     #[test]
     fn resize_rebuilds_marks_and_stale_timer_cannot_target_reused_mode() {
