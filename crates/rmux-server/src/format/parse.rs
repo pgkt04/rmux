@@ -9,10 +9,15 @@ pub(crate) fn skip_checked(
     terminators: &[u8],
     mut check: impl FnMut() -> bool,
 ) -> Option<usize> {
+    if !check() {
+        return None;
+    }
     let mut brackets = 0i32;
     let mut i = 0;
+    let mut iterations = 0u32;
     while i < input.len() && input[i] != 0 {
-        if i % 10000 == 9999 && !check() {
+        iterations = iterations.wrapping_add(1);
+        if iterations % 10000 == 0 && !check() {
             return None;
         }
         if input[i] == b'#' && input.get(i + 1) == Some(&b'{') {

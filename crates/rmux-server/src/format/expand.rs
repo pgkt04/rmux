@@ -320,8 +320,12 @@ fn find(
     }
     Some(bytes)
 }
-fn choose(input: &[u8]) -> Option<(&[u8], &[u8])> {
-    let n = parse::skip(input, b",")?;
+fn choose<'a>(
+    rt: &mut dyn FormatRuntime,
+    start: u64,
+    input: &'a [u8],
+) -> Option<(&'a [u8], &'a [u8])> {
+    let n = parse::skip_checked(input, b",", || rt.monotonic_ms().wrapping_sub(start) < 100)?;
     Some((&input[..n], &input[n + 1..]))
 }
 fn replace(
@@ -403,7 +407,7 @@ fn replace(
         let count = entries.len();
         let mut out = Vec::new();
         let alternatives = if b"SWP".contains(kind) {
-            choose(key)
+            choose(rt, state.start, key)
         } else {
             None
         };
@@ -444,7 +448,7 @@ fn replace(
             .to_string()
             .into();
     } else if has(&mods, b"R") {
-        let (a, b) = choose(key)?;
+        let (a, b) = choose(rt, state.start, key)?;
         let text = scan(tree, rt, a, state);
         let count = scan(tree, rt, b, state);
         value = number(&count, 1, 10000)
@@ -466,7 +470,7 @@ fn replace(
         let and = m.name == b"&&";
         let mut rest = key;
         let answer = loop {
-            let part = choose(rest);
+            let part = choose(rt, state.start, rest);
             let operand = part.map_or(rest, |(a, _)| a);
             let v = scan(tree, rt, operand, state);
             let truth = true_value(Some(&v));
@@ -479,7 +483,7 @@ fn replace(
     } else if let Some(m) = mods.iter().rev().find(|m| {
         [b"m".as_slice(), b"<", b">", b"==", b"!=", b"<=", b">="].contains(&m.name.as_slice())
     }) {
-        let (a, b) = choose(key)?;
+        let (a, b) = choose(rt, state.start, key)?;
         let a = scan(tree, rt, a, state);
         let b = scan(tree, rt, b, state);
         value = if m.name == b"m" {
@@ -498,7 +502,7 @@ fn replace(
     } else if key.first() == Some(&b'?') {
         let mut rest = &key[1..];
         value = loop {
-            let Some((condition, values)) = choose(rest) else {
+            let Some((condition, values)) = choose(rt, state.start, rest) else {
                 break scan(tree, rt, rest, state);
             };
             let found = find(tree, rt, condition, &mods).unwrap_or_else(|| {
@@ -509,7 +513,7 @@ fn replace(
                     v
                 }
             });
-            let pair = choose(values);
+            let pair = choose(rt, state.start, values);
             if true_value(Some(&found)) {
                 break scan(tree, rt, pair.map_or(values, |(v, _)| v), state);
             }
@@ -626,7 +630,7 @@ fn expression(
     state: &mut State,
     m: &parse::Modifier,
 ) -> Option<ByteString> {
-    let (a, b) = choose(key)?;
+    let (a, b) = choose(rt, state.start, key)?;
     let a = scan(tree, rt, a, state);
     let b = scan(tree, rt, b, state);
     let (mut left, n) = rmux_sys::number::strtod(&a);
