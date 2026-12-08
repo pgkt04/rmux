@@ -238,6 +238,26 @@ fn times_modifier_chains_and_shared_limits() {
     assert!(parse::skip_checked(&vec![b'x'; 10001], b"}", || false).is_none());
 }
 
+#[test]
+fn skip_checked_checks_deadline_before_loop() {
+    assert_eq!(parse::skip_checked(b"#{a}", b"}", || false), None);
+
+    struct SlowBuiltin(Cell<u64>);
+    impl FormatRuntime for SlowBuiltin {
+        fn builtin(&mut self, _: &FormatContext, key: &[u8]) -> Option<FormatValue> {
+            self.0.set(100);
+            (key == b"session_name").then(|| FormatValue::Bytes(b"fixed".as_slice().into()))
+        }
+        fn monotonic_ms(&self) -> u64 {
+            self.0.get()
+        }
+    }
+
+    let mut slow = SlowBuiltin(Cell::new(0));
+    let mut t = FormatTree::create(None, None, 0, FormatFlags::NONE, &mut slow);
+    assert_eq!(t.expand(&mut slow, b"#{session_name}#{l:after}"), b"fixed");
+}
+
 struct Oracle {
     path: std::path::PathBuf,
     socket: std::path::PathBuf,
@@ -340,4 +360,19 @@ fn pinned_oracle_format_corpus() {
         let actual = run(&mut f, input.as_bytes());
         assert_eq!(actual.0, expected, "format {input:?}");
     }
+}
+
+#[test]
+fn comparison_split_checks_deadline() {
+    struct Clock(Cell<u32>, u32);
+    impl FormatRuntime for Clock {
+        fn monotonic_ms(&self) -> u64 {
+            self.0.set(self.0.get() + 1);
+            if self.0.get() > self.1 { 100 } else { 0 }
+        }
+    }
+    let mut c = Clock(Cell::new(0), 4);
+    let mut t = FormatTree::create(None, None, 0, FormatFlags::NONE, &mut c);
+    c.0.set(0);
+    assert_eq!(t.expand(&mut c, b"#{==:a,a}"), b"");
 }
