@@ -22,7 +22,7 @@
 use super::{Grid, GridStringFlags};
 use crate::cell::{GridAttributes, GridCell, GridCellFlags};
 use crate::colour::{self, Colour, ColourFlags};
-use crate::hyperlinks::{HyperlinkRegistry, Hyperlinks};
+use crate::hyperlinks::{HyperlinkId, HyperlinkRegistry, Hyperlinks};
 
 /// Arguments of `grid_string_cells` other than the position
 /// (`grid.c:1179-1180`). `last` is the caller-owned previous cell; `None`
@@ -372,6 +372,9 @@ impl Grid {
 
         if has_link {
             add_hyperlink(&mut code, b"", b"", flags);
+            if let Some(lastgc) = last {
+                lastgc.link = HyperlinkId::NONE;
+            }
             out.extend_from_slice(code.bytes());
         }
 

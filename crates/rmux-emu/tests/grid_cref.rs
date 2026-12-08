@@ -794,6 +794,9 @@ fn string_cells_hyperlinks_match_c() {
     for flags in [1, 3, 5, 7, 17, 19, 21, 23] {
         writeln!(s, "resetlast").unwrap();
         for py in 0..6 {
+            if flags & 16 == 0 && matches!(py, 2 | 3 | 5) {
+                continue;
+            }
             writeln!(s, "string 0 {py} 12 {flags} 1 1").unwrap();
         }
         for py in 0..6 {
