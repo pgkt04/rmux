@@ -168,7 +168,7 @@ fn variation_selector_policy_controls_padding_and_invalidation() {
 }
 
 #[test]
-fn partly_hidden_forced_combination_changes_grid_but_not_cursor_or_output() {
+fn partly_hidden_forced_combination_advances_cursor_and_draws_space() {
     let mut registry = HyperlinkRegistry::new();
     let mut screen = screen(8, &mut registry);
     let mut sink = RecordingSink {
@@ -190,7 +190,7 @@ fn partly_hidden_forced_combination_changes_grid_but_not_cursor_or_output() {
     );
     ctx.cell(&cell("♥", 1));
     ctx.cell(&cell("\u{fe0f}", 0));
-    assert_eq!(ctx.screen.cx, 1);
+    assert_eq!(ctx.screen.cx, 2);
     assert_eq!(
         ctx.screen.grid.view_get_cell(0, 0).data.bytes(),
         "♥\u{fe0f}".as_bytes()
@@ -204,11 +204,14 @@ fn partly_hidden_forced_combination_changes_grid_but_not_cursor_or_output() {
             .contains(GridCellFlags::PADDING)
     );
     ctx.finish();
-    assert_eq!(sink.cells.len(), 1);
+    assert_eq!(sink.cells.len(), 2);
+    assert_eq!(sink.cells[1].0.data.bytes(), b" ");
+    assert_eq!(sink.cells[1].1.old_cx, 0);
+    assert!(sink.cells[1].1.invalidate_cursor);
 }
 
 #[test]
-fn forced_combination_at_last_column_preserves_pinned_cursor_clamp() {
+fn forced_combination_at_last_column_clears_and_wraps() {
     let mut registry = HyperlinkRegistry::new();
     let mut screen = screen(4, &mut registry);
     screen.cx = 3;
@@ -228,10 +231,218 @@ fn forced_combination_at_last_column_preserves_pinned_cursor_clamp() {
     ctx.cell(&cell("♥", 1));
     assert_eq!(ctx.screen.cx, 4);
     ctx.cell(&cell("\u{fe0f}", 0));
-    assert_eq!((ctx.screen.cx, ctx.screen.cy), (3, 0));
-    assert_eq!(ctx.screen.grid.view_get_cell(3, 0).data.width, 2);
+    assert_eq!((ctx.screen.cx, ctx.screen.cy), (2, 1));
+    assert_eq!(ctx.screen.grid.view_get_cell(3, 0).data.bytes(), b" ");
+    assert_eq!(ctx.screen.grid.view_get_cell(0, 1).data.width, 2);
     ctx.finish();
     assert!(sink.cells.last().unwrap().1.invalidate_cursor);
+}
+
+#[test]
+fn forced_wide_combine_uses_normal_cell_write_path() {
+    let mut registry = HyperlinkRegistry::new();
+    let mut s = screen(4, &mut registry);
+    let mut wide = cell("界", 2);
+    wide.bg = Colour(3);
+    s.grid.view_set_cell(1, 0, &wide);
+    s.grid.view_set_padding(2, 0, wide.bg);
+    let mut sink = RecordingSink::default();
+    let policy = ScreenWritePolicy {
+        variation_selector_always_wide: true,
+        pane_backed: true,
+        ..ScreenWritePolicy::default()
+    };
+    let mut ctx = ScreenWriteCtx::start(
+        &mut s,
+        &mut sink,
+        policy,
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cell(&cell("♥", 1));
+    ctx.cell(&cell("\u{fe0f}", 0));
+    assert_eq!(ctx.screen.grid.view_get_cell(0, 0).data.width, 2);
+    assert!(
+        ctx.screen
+            .grid
+            .view_get_cell(1, 0)
+            .flags
+            .contains(GridCellFlags::PADDING)
+    );
+    let repaired = ctx.screen.grid.view_get_cell(2, 0);
+    assert!(!repaired.flags.contains(GridCellFlags::PADDING));
+    assert_eq!(repaired.data.bytes(), b" ");
+    assert_eq!(repaired.bg, wide.bg);
+    ctx.finish();
+    assert_eq!(sink.redraws, [0]);
+
+    let mut s = screen(4, &mut registry);
+    s.cx = 3;
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut s,
+        &mut sink,
+        policy,
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    let mut base = cell("♥", 1);
+    base.bg = Colour(4);
+    ctx.cell(&base);
+    ctx.cell(&cell("\u{fe0f}", 0));
+    assert_eq!((ctx.screen.cx, ctx.screen.cy), (2, 1));
+    let cleared = ctx.screen.grid.view_get_cell(3, 0);
+    assert_eq!(cleared.data.bytes(), b" ");
+    assert_eq!(cleared.bg, base.bg);
+    assert_eq!(
+        ctx.screen.grid.view_get_cell(0, 1).data.bytes(),
+        "♥\u{fe0f}".as_bytes()
+    );
+    assert_eq!(ctx.screen.grid.view_get_cell(0, 1).data.width, 2);
+    assert!(
+        ctx.screen
+            .grid
+            .view_get_cell(1, 1)
+            .flags
+            .contains(GridCellFlags::PADDING)
+    );
+    assert!(
+        ctx.screen
+            .grid
+            .get_line(ctx.screen.grid.hsize())
+            .flags
+            .contains(GridLineFlags::WRAPPED)
+    );
+    ctx.finish();
+
+    let mut s = screen(4, &mut registry);
+    s.cx = 3;
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut s,
+        &mut sink,
+        ScreenWritePolicy {
+            variation_selector_always_wide: true,
+            ..ScreenWritePolicy::default()
+        },
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cell(&cell("♥", 1));
+    ctx.screen.mode.remove(ScreenMode::WRAP);
+    ctx.cell(&cell("\u{fe0f}", 0));
+    assert_eq!((ctx.screen.cx, ctx.screen.cy), (4, 0));
+    assert_eq!(
+        ctx.screen.grid.view_get_cell(3, 0).data.bytes(),
+        "♥".as_bytes()
+    );
+    assert_eq!(ctx.screen.grid.view_get_cell(3, 0).data.width, 1);
+    ctx.finish();
+
+    let mut s = screen(6, &mut registry);
+    s.mode.insert(ScreenMode::INSERT);
+    s.grid.view_set_cell(0, 0, &cell("x", 1));
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut s,
+        &mut sink,
+        ScreenWritePolicy {
+            variation_selector_always_wide: true,
+            ..ScreenWritePolicy::default()
+        },
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cell(&cell("♥", 1));
+    ctx.cell(&cell("\u{fe0f}", 0));
+    assert_eq!(ctx.screen.cx, 2);
+    assert_eq!(
+        ctx.screen.grid.view_get_cell(0, 0).data.bytes(),
+        "♥\u{fe0f}".as_bytes()
+    );
+    assert_eq!(ctx.screen.grid.view_get_cell(2, 0).data.bytes(), b"x");
+    ctx.finish();
+    assert_eq!(sink.inserts.len(), 2);
+    assert_eq!((sink.inserts[0].0, sink.inserts[0].1.old_cx), (1, 0));
+    assert_eq!((sink.inserts[1].0, sink.inserts[1].1.old_cx), (1, 1));
+
+    let mut s = screen(4, &mut registry);
+    s.mode.insert(ScreenMode::INSERT);
+    s.grid.view_set_cell(0, 1, &cell("z", 1));
+    s.cx = 3;
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut s,
+        &mut sink,
+        ScreenWritePolicy {
+            variation_selector_always_wide: true,
+            ..ScreenWritePolicy::default()
+        },
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cell(&cell("♥", 1));
+    ctx.cell(&cell("\u{fe0f}", 0));
+    assert_eq!((ctx.screen.cx, ctx.screen.cy), (2, 1));
+    assert_eq!(ctx.screen.grid.view_get_cell(3, 0).data.bytes(), b" ");
+    assert_eq!(
+        ctx.screen.grid.view_get_cell(0, 1).data.bytes(),
+        "♥\u{fe0f}".as_bytes()
+    );
+    assert_eq!(ctx.screen.grid.view_get_cell(2, 1).data.bytes(), b"z");
+    ctx.finish();
+    assert_eq!(sink.inserts.len(), 2);
+    assert_eq!(
+        (
+            sink.inserts[1].0,
+            sink.inserts[1].1.old_cx,
+            sink.inserts[1].1.old_cy
+        ),
+        (2, 0, 1)
+    );
+
+    let mut s = screen(1, &mut registry);
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut s,
+        &mut sink,
+        ScreenWritePolicy {
+            variation_selector_always_wide: true,
+            ..ScreenWritePolicy::default()
+        },
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cell(&cell("♥", 1));
+    ctx.cell(&cell("\u{fe0f}", 0));
+    assert_eq!((ctx.screen.cx, ctx.screen.cy), (1, 0));
+    assert_eq!(
+        ctx.screen.grid.view_get_cell(0, 0).data.bytes(),
+        "♥".as_bytes()
+    );
+    assert_eq!(ctx.screen.grid.view_get_cell(0, 0).data.width, 1);
+    ctx.finish();
+
+    let mut s = screen(2, &mut registry);
+    s.mode.remove(ScreenMode::WRAP);
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut s,
+        &mut sink,
+        ScreenWritePolicy::default(),
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cell(&cell("界", 2));
+    assert_eq!(ctx.screen.cx, 1);
+    ctx.finish();
 }
 
 #[test]
