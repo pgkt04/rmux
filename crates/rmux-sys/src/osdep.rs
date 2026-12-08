@@ -47,24 +47,40 @@ pub fn get_name(fd: BorrowedFd<'_>) -> Option<Vec<u8>> {
     (!comm.is_empty()).then(|| comm.to_vec())
 }
 
-/// `osdep_get_cwd`: the current directory of the pty's foreground group.
 #[cfg(target_os = "macos")]
-pub fn get_cwd(fd: BorrowedFd<'_>) -> Option<Vec<u8>> {
-    let pgrp = tcgetpgrp(fd)?;
-    // SAFETY: proc_vnodepathinfo is plain data; zero is a valid value.
-    let mut pathinfo: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+fn proc_vnode_cwd(pid: libc::pid_t, pathinfo: &mut libc::proc_vnodepathinfo) -> bool {
     let size = size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
-    // SAFETY: the buffer pointer and size describe pathinfo exactly.
     let ret = unsafe {
         libc::proc_pidinfo(
-            pgrp.0,
+            pid,
             libc::PROC_PIDVNODEPATHINFO,
             0,
-            (&raw mut pathinfo).cast(),
+            std::ptr::from_mut(pathinfo).cast(),
             size,
         )
     };
-    if ret != size {
+    ret == size
+}
+
+/// `osdep_get_cwd`: the current directory of the pty's foreground group.
+#[cfg(target_os = "macos")]
+pub fn get_cwd(fd: BorrowedFd<'_>) -> Option<Vec<u8>> {
+    use std::os::fd::AsRawFd;
+
+    // Darwin <sys/ioctl_compat.h>: _IOR('t', 99, int); omitted from libc for Apple targets.
+    const TIOCGSID: libc::c_ulong = 0x4004_7463;
+
+    let pgrp = tcgetpgrp(fd)?;
+    // SAFETY: proc_vnodepathinfo is plain data; zero is a valid value.
+    let mut pathinfo: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let mut ok = proc_vnode_cwd(pgrp.0, &mut pathinfo);
+    if !ok {
+        let mut sid: libc::pid_t = 0;
+        if unsafe { libc::ioctl(fd.as_raw_fd(), TIOCGSID, &mut sid) } != -1 {
+            ok = proc_vnode_cwd(sid, &mut pathinfo);
+        }
+    }
+    if !ok {
         return None;
     }
     let path = pathinfo.pvi_cdir.vip_path.as_flattened();

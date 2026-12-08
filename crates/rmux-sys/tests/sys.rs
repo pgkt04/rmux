@@ -77,6 +77,42 @@ fn osdep_name_and_cwd_follow_the_foreground_process() {
 }
 
 #[test]
+fn osdep_cwd_falls_back_to_session_leader_when_pgrp_leader_exits() {
+    let (master, mut child) = spawn_on_pty("set -m; cd /tmp && (exit 0) | sleep 30");
+    let sid = child.id() as libc::pid_t;
+    let own_pgrp = unsafe { libc::getpgrp() };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut pgrp = None;
+    while Instant::now() < deadline {
+        if let Some(current) = pty::tcgetpgrp(master.as_fd())
+            && current.0 > 1
+            && current.0 != own_pgrp
+            && current.0 != sid
+            && osdep::get_name(master.as_fd()).is_none()
+        {
+            pgrp = Some(current);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let cwd = osdep::get_cwd(master.as_fd());
+    if let Some(group) = pgrp {
+        unsafe {
+            libc::kill(-group.0, libc::SIGKILL);
+        }
+    }
+    child.kill().expect("kill sh");
+    child.wait().expect("reap sh");
+    assert!(pgrp.is_some(), "foreground pgrp leader never exited");
+    let cwd = cwd.expect("cwd from session leader fallback");
+    assert!(
+        cwd == b"/tmp" || cwd == b"/private/tmp",
+        "unexpected cwd {:?}",
+        String::from_utf8_lossy(&cwd)
+    );
+}
+
+#[test]
 fn tcgetpgrp_is_none_without_a_controlling_process() {
     let (_master, slave, _) = pty::openpty().expect("openpty");
     let (a, _b) = UnixStream::pair().expect("socketpair");
