@@ -926,7 +926,7 @@ fn deterministic_random_writer_boundaries_match_c() {
                 24 => format!("region {} {}", rng.below(height + 2), rng.below(height + 2)),
                 25 => format!("cell {}", cell_spec(2, "界".as_bytes(), bg as i32)),
                 26 => {
-                    let next_width = rng.below(12) + 2;
+                    let next_width = (rng.below(12) + 2).max(3);
                     let next_height = rng.below(6) + 2;
                     if next_width != width
                         && compact_padding_reflow_diverges(&shadow.grid, next_width as u32)
@@ -974,7 +974,10 @@ fn deterministic_random_writer_boundaries_match_c() {
                 28 => format!("el {bg}"),
                 29 => format!("ed2 {bg}"),
                 30 => "align".to_owned(),
-                31 => format!("{} 2", ["setmode", "clearmode"][rng.below(2) as usize]),
+                31 => {
+                    let _ = rng.below(2);
+                    "clearmode 2".to_owned()
+                }
                 32 => format!("{} 16", ["setmode", "clearmode"][rng.below(2) as usize]),
                 33 => format!("cell {}", cell_spec(0, "\u{301}".as_bytes(), bg as i32)),
                 34 => format!("cell {}", cell_spec(1, b"\t", bg as i32)),

@@ -31,37 +31,50 @@ impl ScreenWriteCtx<'_> {
         if cell.flags.contains(GridCellFlags::PADDING) || self.combine(cell) {
             return;
         }
-        self.flush(true);
-        let width = u32::from(cell.data.width);
+        self.cell1(cell, 0);
+    }
+
+    fn cell1(&mut self, cell: &GridCell, old_width: u32) {
         let sx = self.screen.grid.sx();
         let sy = self.screen.grid.sy();
+        let width = u32::from(cell.data.width);
+        let mut insert_width = width;
+        if width > sx {
+            return;
+        }
+        self.flush(true);
         let wrap = self.screen.mode.contains(ScreenMode::WRAP);
-        if !wrap
-            && width > 1
-            && (width > sx || (self.screen.cx != sx && self.screen.cx > sx - width))
-        {
+        if !wrap && width > 1 && self.screen.cx != sx && self.screen.cx > sx - width {
             return;
         }
 
-        let insert = self.screen.mode.contains(ScreenMode::INSERT);
-        let mut skip = !insert;
-        if insert {
-            self.screen.grid.view_insert_cells(
-                self.screen.cx,
-                self.screen.cy,
-                width,
-                Colour::DEFAULT,
-            );
+        if self.screen.cx <= sx - width {
+            insert_width -= old_width;
         }
-        if wrap && self.screen.cx > sx.wrapping_sub(width) {
+        if wrap && self.screen.cx > sx - width {
             self.linefeed(true, Colour::DEFAULT);
             self.set_cursor(Some(0), None);
             self.flush(false);
         }
-        if self.screen.cx > sx.wrapping_sub(width) || self.screen.cy > sy - 1 {
+        if self.screen.cx > sx - width || self.screen.cy > sy - 1 {
             return;
         }
-        let snapshot = self.snapshot(false);
+
+        let insert = self.screen.mode.contains(ScreenMode::INSERT);
+        let mut skip = true;
+        if insert && insert_width != 0 {
+            self.screen.grid.view_insert_cells(
+                self.screen.cx + width - insert_width,
+                self.screen.cy,
+                insert_width,
+                Colour::DEFAULT,
+            );
+            skip = false;
+        }
+        let mut snapshot = self.snapshot(false);
+        if old_width != 0 {
+            snapshot.invalidate_cursor = true;
+        }
         let (x, y) = (self.screen.cx, self.screen.cy);
         let mut redraw = false;
         if self
@@ -115,14 +128,14 @@ impl ScreenWriteCtx<'_> {
         }
         let visible = self.fully_visible(x, y, width);
         let not_wrap = u32::from(!wrap);
-        let next = if x <= sx.wrapping_sub(not_wrap).wrapping_sub(width) {
+        let next = if width <= sx - not_wrap && x <= sx - not_wrap - width {
             x + width
         } else {
             sx - not_wrap
         };
         self.set_cursor(Some(next), None);
 
-        if insert {
+        if insert && insert_width != 0 {
             self.flush(false);
             if self.policy.pane_backed && self.obscured() {
                 if self.should_draw(y, 1) {
@@ -131,13 +144,15 @@ impl ScreenWriteCtx<'_> {
                 return;
             }
             if self.should_draw(y, 1) {
+                let mut inserted = snapshot;
+                inserted.old_cx += width - insert_width;
                 // C memsets the tty_ctx, so this command carries bg 0, not 8.
                 self.emit(
                     DrawCommand::InsertCharacter {
-                        count: width,
+                        count: insert_width,
                         bg: Colour(0),
                     },
-                    snapshot,
+                    inserted,
                 );
             }
         }
@@ -181,7 +196,8 @@ impl ScreenWriteCtx<'_> {
         }
         let mut force_wide = is_vs(data) && self.policy.variation_selector_always_wide;
         let zero_width = is_zwj(data) || is_vs(data) || data.width == 0;
-        let (mut cx, cy) = (self.screen.cx, self.screen.cy);
+        let (cx, cy) = (self.screen.cx, self.screen.cy);
+        let sx = self.screen.grid.sx();
         if data.size < 2 || cx == 0 {
             return zero_width;
         }
@@ -217,22 +233,26 @@ impl ScreenWriteCtx<'_> {
         last.data.data[start..end].copy_from_slice(data.bytes());
         last.data.size = end as u8;
         if last.data.width == 1 && force_wide {
+            if sx < 2 || (cx == sx && !self.screen.mode.contains(ScreenMode::WRAP)) {
+                return true;
+            }
             last.data.width = 2;
-            n = 2;
-            cx += 1;
-        } else {
-            force_wide = false;
+            if cx == sx {
+                let mut cleared = last;
+                cleared.data = Utf8Data::set(b' ');
+                self.set_cursor(Some(cx - 1), Some(cy));
+                self.cell1(&cleared, 1);
+            }
+            self.set_cursor(Some(cx - 1), Some(cy));
+            self.cell1(&last, 1);
+            return true;
         }
         self.screen.grid.view_set_cell(cx - n, cy, &last);
-        if force_wide {
-            self.screen.grid.view_set_padding(cx - 1, cy, last.bg);
-        }
         if !self.fully_visible(cx - n, cy, n) {
             return true;
         }
         self.set_cursor(Some(cx - n), Some(cy));
-        let mut snapshot = self.snapshot(false);
-        snapshot.invalidate_cursor = force_wide;
+        let snapshot = self.snapshot(false);
         if self.should_draw(cy, 1) {
             self.emit(DrawCommand::Cell(&last), snapshot);
         }
