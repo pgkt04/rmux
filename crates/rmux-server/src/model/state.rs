@@ -405,6 +405,24 @@ impl Server {
         }
         self.options.free(options);
     }
+    pub fn free_option_monitors(&mut self, options: OptionsId) {
+        struct Collector<'a>(&'a mut Vec<HooksMonitorId>);
+        impl crate::options::MonitorSink for Collector<'_> {
+            fn monitor_free(&mut self, monitor: HooksMonitorId) {
+                self.0.push(monitor);
+            }
+        }
+        let mut monitors = Vec::new();
+        self.options
+            .free_monitors(options, &mut Collector(&mut monitors));
+        for monitor in monitors {
+            if let Some(callback) = self.option_monitor_removed {
+                callback(self, monitor);
+            } else {
+                crate::cmd::hooks::monitor_free(self, monitor);
+            }
+        }
+    }
     pub fn emit(
         &mut self,
         name: &[u8],

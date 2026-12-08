@@ -286,8 +286,14 @@ pub fn session_destroy(server: &mut Server, session: SessionId, notify: bool) {
         fire_link(server, link, false);
         window::winlink_remove(server, link);
     }
-    if let Some(s) = server.sessions.get_mut(session) {
+    let options = if let Some(s) = server.sessions.get_mut(session) {
         s.cwd = Vec::new();
+        Some(s.options)
+    } else {
+        None
+    };
+    if let Some(options) = options {
+        server.free_option_monitors(options);
     }
     session_release(server, session);
 }
@@ -1955,5 +1961,37 @@ mod tests {
             Err(ModelError::StaleId)
         ));
         assert!(server.sessions.get(session).unwrap().windows.is_empty());
+    }
+
+    #[test]
+    fn destroy_frees_session_hook_monitors_and_releases_session() {
+        let mut server = server();
+        server.option_monitor_removed = Some(|s, id| crate::cmd::hooks::monitor_free(s, id));
+        let session = create(&mut server, Some(b"monitored"));
+        let link = attach(&mut server, session, 0);
+        session_set_current(&mut server, session, Some(link));
+        let options = server.sessions.get(session).unwrap().options;
+        let monitor = crate::cmd::hooks::monitor_add(
+            &mut server,
+            crate::cmd::hooks::MonitorSpec {
+                options,
+                name: b"@watch",
+                kind: crate::model::monitor::MonitorType::Session,
+                public_id: -1,
+                format: b"#{session_name}",
+                flags: crate::model::monitor::MonitorFlags::default(),
+                target: &crate::cmd::find::CmdFindState::default(),
+                session: Some(session),
+            },
+        )
+        .unwrap();
+        assert_eq!(server.sessions.get(session).unwrap().references, 2);
+
+        session_destroy(&mut server, session, false);
+        assert!(server.hooks.monitors.get(monitor).is_none());
+        assert!(server.monitors.is_empty());
+        assert_eq!(server.sessions.get(session).unwrap().references, 0);
+        assert!(session_free(&mut server, session));
+        assert!(server.sessions.get(session).is_none());
     }
 }

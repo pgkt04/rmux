@@ -648,6 +648,14 @@ impl OptionsStore {
         let _ = self.arena.request_remove(id).expect("stale options id");
     }
 
+    pub fn free_monitors(&mut self, id: OptionsId, sink: &mut dyn MonitorSink) {
+        for entry in self.tree_mut(id).entries.values_mut() {
+            if let Some(monitor) = entry.monitor.take() {
+                sink.monitor_free(monitor);
+            }
+        }
+    }
+
     /// `options_get_parent`
     pub fn parent(&self, id: OptionsId) -> Option<OptionsId> {
         self.tree(id).parent
