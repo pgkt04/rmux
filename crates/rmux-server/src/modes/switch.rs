@@ -53,14 +53,14 @@ pub const NAME: &[u8] = b"switch-mode";
 pub const DEFAULT_COMMAND: &[u8] = b"switch-client -Zt '%%'";
 pub const DEFAULT_FORMAT: &[u8] = b"#{?window_format,\
 #{window_name} \
-#[dim]#{session_name}:#{window_index}#{window_flags}#[default] \
-#[dim]#{pane_current_command}#[default] \
-#[dim]#{?#{!=:#{pane_title},#{host_short}},#{pane_title},}#[default]\
+#{?is_selected,,#[dim]}#{session_name}:#{window_index}#{window_flags}#[default] \
+#{?is_selected,,#[dim]}#{pane_current_command}#[default] \
+#{?is_selected,,#[dim]}#{?#{!=:#{pane_title},#{host_short}},#{pane_title},}#[default]\
 ,\
 #{session_name} \
-#[dim]#{session_windows} windows#[default] \
-#{?session_attached,attached,#[dim]detached#[default]} \
-#[dim]#{window_name}#[default]\
+#{?is_selected,,#[dim]}#{session_windows} windows#[default] \
+#{?session_attached,attached,#{?is_selected,,#[dim]}detached#[default]} \
+#{?is_selected,,#[dim]}#{window_name}#[default]\
 }";
 const PROMPT: &[u8] = b"(search) ";
 
@@ -75,6 +75,7 @@ pub struct SwitchItem {
     pub session: SessionId,
     pub winlink: i32,
     pub text: ByteString,
+    pub selected_text: Option<ByteString>,
     pub matched: Option<FuzzyMatch>,
     pub score: u32,
     pub order: u32,
@@ -198,6 +199,19 @@ fn with_screen_and_data(
     }
 }
 
+fn format_item(
+    server: &mut Server,
+    format: &[u8],
+    ft: &mut FormatTree,
+) -> (ByteString, Option<ByteString>) {
+    ft.add(b"is_selected", b"0".as_slice().into());
+    let text = ft.expand(server, format);
+    ft.add(b"is_selected", b"1".as_slice().into());
+    let selected = ft.expand(server, format);
+    let selected_text = (selected != text).then_some(selected);
+    (text, selected_text)
+}
+
 fn add_item(
     server: &mut Server,
     data: &mut SwitchModeData,
@@ -209,13 +223,14 @@ fn add_item(
 ) {
     let mut ft = FormatTree::create(None, None, 0, FormatFlags::NONE, server);
     ft.defaults(server, context);
-    let text = ft.expand(server, &data.format);
+    let (text, selected_text) = format_item(server, &data.format, &mut ft);
     ft.release(server);
     data.items.push(SwitchItem {
         kind,
         session,
         winlink,
         text,
+        selected_text,
         matched: None,
         score: 0,
         order: *order,
@@ -366,14 +381,28 @@ fn draw_screen(server: &mut Server, data: &mut SwitchModeData, screen: &mut Scre
             break;
         };
         let item = &data.items[item as usize];
+        let selected_match;
+        let (text, matched) = if idx == data.current
+            && let Some(selected) = &item.selected_text
+        {
+            let matched = if item.matched.is_some() {
+                selected_match = fuzzy_match(&data.filter, selected, sx);
+                selected_match.as_ref()
+            } else {
+                None
+            };
+            (selected, matched)
+        } else {
+            (&item.text, item.matched.as_ref())
+        };
         ctx.cursormove(0, i as i32, false);
         if idx != data.current {
-            format_draw(&mut ctx, &DEFAULT_CELL, sx, &item.text, None, false);
+            format_draw(&mut ctx, &DEFAULT_CELL, sx, text, None, false);
         } else {
             ctx.clearendofline(sgc.bg);
-            format_draw(&mut ctx, &sgc, sx, &item.text, None, false);
+            format_draw(&mut ctx, &sgc, sx, text, None, false);
         }
-        let Some(m) = &item.matched else {
+        let Some(m) = matched else {
             continue;
         };
         for j in 0..sx {
@@ -785,6 +814,7 @@ mod tests {
             session: <SessionId as crate::ids::ArenaId>::from_parts(order, 0),
             winlink: -1,
             text: text.into(),
+            selected_text: None,
             matched: None,
             score: 0,
             order,
@@ -1005,6 +1035,7 @@ mod tests {
                 session: sid,
                 winlink,
                 text: ByteString::default(),
+                selected_text: None,
                 matched: None,
                 score: 0,
                 order: 0,
@@ -1020,5 +1051,112 @@ mod tests {
                 .unwrap();
             assert_eq!(command.args.get(b't'), Some(expected.as_bytes()));
         }
+    }
+
+    fn make_session(server: &mut Server, name: &[u8]) -> (SessionId, PaneId) {
+        let options = server.options.create(Some(server.options.global_s));
+        let sid = crate::model::session::session_create(
+            server,
+            crate::model::session::SessionCreate {
+                prefix: None,
+                name: Some(name.to_vec()),
+                cwd: b"/tmp".to_vec(),
+                environment: Default::default(),
+                options,
+                termios: None,
+            },
+        );
+        let window = crate::model::window::window_create(server, 60, 5, 0, 0).unwrap();
+        let wl = crate::model::winlink::winlink_add(server, sid, window, 0).unwrap();
+        let wp = crate::model::pane::pane_create(server, window, 60, 5, 0).unwrap();
+        let w = server.windows.get_mut(window).unwrap();
+        w.name = b"win".as_slice().into();
+        w.panes = vec![wp];
+        w.active = Some(wp);
+        server.sessions.get_mut(sid).unwrap().current = Some(wl);
+        (sid, wp)
+    }
+
+    #[test]
+    fn selected_row_uses_is_selected_format_without_dim_and_rematches_filter() {
+        use rmux_emu::cell::GridAttributes;
+        let mut server = Server::default();
+        let (_, wp) = make_session(&mut server, b"alpha");
+        let _ = make_session(&mut server, b"beta");
+        let oo = server.panes.get(wp).unwrap().options;
+        server.options.set_string(
+            oo,
+            b"switch-mode-match-style",
+            false,
+            b"fg=red,bg=blue,bold",
+            &mut StringOnlyParser,
+        );
+        server.options.set_string(
+            oo,
+            b"mode-style",
+            false,
+            b"fg=yellow,bg=green",
+            &mut StringOnlyParser,
+        );
+
+        let mut screen = Screen::new(
+            60,
+            5,
+            0,
+            ScreenResetPolicy::default(),
+            &mut server.hyperlinks,
+        )
+        .unwrap();
+
+        for (kind, dim_col_selected, dim_col_unselected) in
+            [(SwitchType::Session, 6, 5), (SwitchType::Window, 4, 4)]
+        {
+            let mut d = data(0, 5);
+            d.wp = wp;
+            d.sx = 60;
+            d.kind = kind;
+            d.format = DEFAULT_FORMAT.to_vec();
+            build(&mut server, &mut d);
+            draw_screen(&mut server, &mut d, &mut screen);
+
+            assert!(
+                !screen
+                    .grid
+                    .view_get_cell(dim_col_selected, 0)
+                    .attr
+                    .contains(GridAttributes::DIM)
+            );
+            assert!(
+                screen
+                    .grid
+                    .view_get_cell(dim_col_unselected, 1)
+                    .attr
+                    .contains(GridAttributes::DIM)
+            );
+        }
+
+        let mut d = data(0, 5);
+        d.wp = wp;
+        d.sx = 60;
+        d.kind = SwitchType::Session;
+        d.format = b"#{?is_selected,> ,}#{session_name}".to_vec();
+        d.filter = b"al".to_vec();
+        build(&mut server, &mut d);
+        draw_screen(&mut server, &mut d, &mut screen);
+
+        assert_eq!(screen.grid.view_get_cell(0, 0).data.data[0], b'>');
+        assert_ne!(screen.grid.view_get_cell(0, 0).fg, Colour::from_raw(1));
+        assert_eq!(screen.grid.view_get_cell(2, 0).data.data[0], b'a');
+        assert_eq!(screen.grid.view_get_cell(2, 0).fg, Colour::from_raw(1));
+        assert_eq!(screen.grid.view_get_cell(3, 0).data.data[0], b'l');
+        assert_eq!(screen.grid.view_get_cell(3, 0).fg, Colour::from_raw(1));
+
+        screen
+            .release(
+                &mut server.hyperlinks,
+                #[cfg(feature = "sixel")]
+                None,
+            )
+            .unwrap();
     }
 }
