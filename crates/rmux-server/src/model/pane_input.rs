@@ -838,13 +838,15 @@ pub fn apply_effect(
             server.emit(event_name, None, Some(window), Some(id));
         }
         OwnedInputEffect::AlternateChanged { entering } => {
-            let window = server.panes.get(id).ok_or(ModelError::StaleId)?.window;
+            let p = server.panes.get(id).ok_or(ModelError::StaleId)?;
+            let window = p.window;
+            let pending = *entering && !p.resizes.is_empty();
             if *entering {
                 pane_clear_resizes(server, id, None)?;
             }
             crate::layout::fix_panes(server, window, None);
-            let p = server.panes.get_mut(id).ok_or(ModelError::StaleId)?;
-            if *entering && !p.resizes.is_empty() {
+            let p = server.panes.get(id).ok_or(ModelError::StaleId)?;
+            if *entering && (pending || !p.resizes.is_empty()) {
                 let (sx, sy) = (p.sx, p.sy);
                 pane_send_resize(server, id, sx, sy)?;
                 pane_clear_resizes(server, id, None)?;
@@ -1501,6 +1503,40 @@ mod tests {
             b"X"
         );
         assert_eq!(s.panes.get(id).unwrap().parser_offset, 9);
+    }
+    #[test]
+    fn alternate_on_sends_pending_resize_when_layout_matches_pane_size() {
+        use std::os::fd::AsFd;
+        let mut s = Server::default();
+        let id = pane(&mut s);
+        let w = s.panes.get(id).unwrap().window;
+        crate::layout::init(&mut s, w, id);
+        let (master, slave, _) = rmux_sys::pty::openpty().unwrap();
+        rmux_sys::pty::set_winsize(
+            master.as_fd(),
+            rmux_sys::pty::Winsize {
+                cols: 20,
+                rows: 4,
+                xpixel: 0,
+                ypixel: 0,
+            },
+        )
+        .unwrap();
+        s.panes.get_mut(id).unwrap().fd = Some(master);
+        crate::layout::resize(&mut s, w, 30, 10);
+        crate::layout::fix_panes(&mut s, w, None);
+        assert_eq!(
+            (s.panes.get(id).unwrap().sx, s.panes.get(id).unwrap().sy),
+            (30, 10)
+        );
+        assert!(!s.panes.get(id).unwrap().resizes.is_empty());
+        let before = rmux_sys::pty::get_winsize(slave.as_fd()).unwrap();
+        assert_eq!((before.cols, before.rows), (20, 4));
+        let mut host = Host::default();
+        pane_read(&mut s, &mut host, id, b"\x1b[?1049h").unwrap();
+        let after = rmux_sys::pty::get_winsize(slave.as_fd()).unwrap();
+        assert_eq!((after.cols, after.rows), (30, 10));
+        assert!(s.panes.get(id).unwrap().resizes.is_empty());
     }
     #[test]
     fn callback_destroy_does_not_resume_parser_or_reuse_stale_timer() {
