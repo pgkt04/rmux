@@ -269,7 +269,9 @@ pub fn apply_option_changes(server: &mut Server, changes: Vec<OptionsChange>) {
                     let w = server.windows.get_mut(window).expect("window order");
                     w.sb = policy;
                     w.sb_pos = position;
-                    crate::layout::fix_panes(server, window, None);
+                    if crate::layout::fix_panes(server, window, None) {
+                        events::fire_window(server, b"window-layout-changed", window);
+                    }
                 }
             }
             OptionsChange::PaneScrollbarHide => {
@@ -282,7 +284,9 @@ pub fn apply_option_changes(server: &mut Server, changes: Vec<OptionsChange>) {
                     reload_scrollbar_style(server, pane);
                 }
                 for window in windows(server) {
-                    crate::layout::fix_panes(server, window, None);
+                    if crate::layout::fix_panes(server, window, None) {
+                        events::fire_window(server, b"window-layout-changed", window);
+                    }
                 }
             }
             OptionsChange::Utf8UpdateWidthCache => {
@@ -1417,5 +1421,55 @@ mod tests {
         run(&mut server, wl1, p1, b"set-option -gw monitor-silence 25");
         assert_eq!(server.runtime_timers[&key1], t1);
         assert_ne!(server.runtime_timers[&key2], t2);
+    }
+    #[test]
+    fn layout_option_changes_fire_window_layout_changed_only_when_layout_changes() {
+        use crate::cmd::commands::{
+            break_pane::tests::{create_session, create_window, item, source},
+            set_option,
+        };
+        use crate::cmd::parse::CommandParser;
+        let mut server = Server::new();
+        let s = create_session(&mut server, b"layout");
+        let (_, wl, p) = create_window(&mut server, s, 0);
+        events::add_sink(&mut server, b"window-layout-changed", |server, _| {
+            server.source_file_depth += 1;
+        });
+        let run = |server: &mut Server, cmd: &[u8]| {
+            let list = CommandParser::parse_from_string(server, cmd).unwrap();
+            let target = source(server, wl, p);
+            let q = item(server, target, target);
+            assert_eq!(
+                set_option::execute(server, &list.commands[0], q),
+                queue::CmdReturn::Normal
+            );
+        };
+
+        run(&mut server, b"set-option -w pane-border-status off");
+        assert_eq!(server.source_file_depth, 0);
+
+        run(&mut server, b"set-option -w pane-border-status top");
+        assert_eq!(server.source_file_depth, 1);
+
+        run(&mut server, b"set-option -w pane-border-status top");
+        assert_eq!(server.source_file_depth, 1);
+
+        run(&mut server, b"set-option -w pane-scrollbars on");
+        assert_eq!(server.source_file_depth, 2);
+
+        run(&mut server, b"set-option -w pane-scrollbars-position left");
+        assert_eq!(server.source_file_depth, 3);
+
+        run(
+            &mut server,
+            b"set-option -w pane-scrollbars-style width=3,pad=1",
+        );
+        assert_eq!(server.source_file_depth, 4);
+
+        run(
+            &mut server,
+            b"set-option -w pane-scrollbars-style width=3,pad=1",
+        );
+        assert_eq!(server.source_file_depth, 4);
     }
 }
