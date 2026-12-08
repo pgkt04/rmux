@@ -430,7 +430,8 @@ impl Tty {
         self.read_pending = true;
         self.read_paused = false;
         self.read_limit = None;
-        self.flags.remove(TtyFlags::STARTED | TtyFlags::BLOCK);
+        self.flags
+            .remove(TtyFlags::STARTED | TtyFlags::WINSIZEQUERY | TtyFlags::BLOCK);
         for timer in [
             TtyTimer::Start,
             TtyTimer::Clipboard,

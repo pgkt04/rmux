@@ -406,7 +406,7 @@ impl Tty {
         for timer in [TtyTimer::Start, TtyTimer::Clipboard, TtyTimer::Block] {
             self.timer(timer, None);
         }
-        self.flags.remove(TtyFlags::BLOCK);
+        self.flags.remove(TtyFlags::WINSIZEQUERY | TtyFlags::BLOCK);
         self.read_pending = false;
         self.write_pending = false;
         let Ok(ws) = rmux_sys::pty::get_winsize(self.fd()) else {
@@ -507,12 +507,13 @@ impl Tty {
                     u32::from(ws.ypixel) / sy
                 };
                 if (xp == 0 || yp == 0)
-                    && self.flags.contains(TtyFlags::OPENED)
+                    && self.flags.contains(TtyFlags::STARTED)
                     && !self.flags.contains(TtyFlags::WINSIZEQUERY)
                     && self.term().flags().contains(TtyTermFlags::VT100LIKE)
                 {
                     self.puts(b"\x1b[18t\x1b[14t");
                     self.flags.insert(TtyFlags::WINSIZEQUERY);
+                    self.start_start_timer();
                 }
                 (sx, sy, xp, yp)
             }
@@ -660,7 +661,8 @@ impl Tty {
                     self.update_features_inner(state);
                 }
                 self.flags.insert(TtyFlags::ALL_REQUEST_FLAGS);
-                self.flags.remove(TtyFlags::WAITBG | TtyFlags::WAITFG);
+                self.flags
+                    .remove(TtyFlags::WAITBG | TtyFlags::WAITFG | TtyFlags::WINSIZEQUERY);
             }
             TtyTimer::Clipboard => self.flags.remove(TtyFlags::OSC52QUERY),
             TtyTimer::Block => {
