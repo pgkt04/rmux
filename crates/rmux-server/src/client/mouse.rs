@@ -824,6 +824,9 @@ pub fn check_mouse(server: &mut Server, id: ClientId, event: &mut KeyEvent) -> K
             },
         }
     }
+    if server.windows.get(w).is_some_and(|w| w.modal.is_some()) && loc != MouseLocation::Nowhere {
+        return unknown;
+    }
 
     /*
      * Not on status line. Adjust position and check for border, pane, or

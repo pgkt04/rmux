@@ -1054,11 +1054,16 @@ fn handle_key0_inner(
         if handle_dead_key(server, wp, ev.key) {
             return None;
         }
-        if let Some((wp, window, flags, no_modes)) = wp.and_then(|wp| {
-            server
-                .panes
-                .get(wp)
-                .map(|p| (wp, p.window, p.flags, p.modes.is_empty()))
+        if let Some((wp, window, flags, no_modes, waiting)) = wp.and_then(|wp| {
+            server.panes.get(wp).map(|p| {
+                (
+                    wp,
+                    p.window,
+                    p.flags,
+                    p.modes.is_empty(),
+                    p.wait_item.is_some(),
+                )
+            })
         }) {
             let modal = server.windows.get(window).and_then(|w| w.modal);
             if modal == Some(wp)
@@ -1069,17 +1074,26 @@ fn handle_key0_inner(
                 return None;
             }
             if flags.contains(PaneFlags::CAPTUREALLKEYS)
-                && no_modes
-                && !ev.key.is_mouse()
                 && !flags.contains(PaneFlags::EXITED)
+                && no_modes
+                && (!ev.key.is_mouse() || waiting)
             {
+                let mut key = ev.key;
+                if key.is_mouse() {
+                    key = crate::client::mouse::check_mouse(server, id, &mut ev);
+                    if key.0 == SpecialKey::UNKNOWN || ev.target.pane != Some(wp) {
+                        return None;
+                    }
+                    ev.target.valid = true;
+                    ev.target.key = key;
+                }
                 release_key_input(server, reservation.take());
                 let policy = key_policy(server);
                 let mouse = crate::client::ResolvedMouseEvent {
                     event: ev.mouse,
                     target: ev.target,
                 };
-                let _ = pane_key(server, wp, Some(id), ev.key, Some(&mouse), &policy);
+                let _ = pane_key(server, wp, Some(id), key, Some(&mouse), &policy);
                 return None;
             }
         }
@@ -1870,5 +1884,75 @@ mod tests {
             server.sessions.get(session).unwrap().name.as_slice(),
             b"fired"
         );
+    }
+
+    #[test]
+    fn modal_pane_processes_mouse_input_immediately() {
+        let mut server = Server::new();
+        let (id, window, base_pane) = attached_client(&mut server);
+        let session = server.clients.get(id).unwrap().session.unwrap();
+        let modal = crate::model::window::window_add_pane(
+            &mut server,
+            window,
+            None,
+            0,
+            crate::model::spawn::SpawnFlags::FLOATING,
+        )
+        .unwrap();
+        {
+            let w = server.windows.get_mut(window).unwrap();
+            w.modal = Some(modal);
+            w.modal_last = Some(base_pane);
+        }
+        crate::model::window::window_set_active_pane(&mut server, window, modal, false).unwrap();
+
+        let (master, _child) = std::os::unix::net::UnixStream::pair().unwrap();
+        {
+            let p = server.panes.get_mut(modal).unwrap();
+            p.fd = Some(master.into());
+            p.flags.insert(PaneFlags::CAPTUREALLKEYS);
+            p.wait_item = Some(QueueItemId::from_parts(1, 0));
+            p.base.mode.insert(
+                rmux_emu::screen::ScreenMode::MOUSE_STANDARD
+                    | rmux_emu::screen::ScreenMode::MOUSE_SGR,
+            );
+        }
+
+        let mut click = KeyEvent::new(KeyCode(SpecialKey::MOUSE));
+        click.mouse.sgr_type = b'M';
+        click.mouse.sgr_b = 0;
+        click.mouse.b = 0;
+
+        server.sessions.get_mut(session).unwrap().statusat = 0;
+        let mut status_click = click.clone();
+        assert_eq!(
+            crate::client::mouse::check_mouse(&mut server, id, &mut status_click),
+            KeyCode(SpecialKey::UNKNOWN)
+        );
+        assert!(!handle_key(&mut server, id, click.clone()));
+        assert!(server.panes.get(modal).unwrap().output.is_empty());
+
+        server
+            .clients
+            .get_mut(id)
+            .unwrap()
+            .flags
+            .insert(ClientFlags::STATUSOFF);
+        assert!(!handle_key(&mut server, id, click.clone()));
+        assert_eq!(
+            server.panes.get(modal).unwrap().output.as_slice(),
+            b"\x1b[<0;1;1M"
+        );
+        assert!(
+            server
+                .queue
+                .queue(Some(id))
+                .is_none_or(|q| q.head.is_none())
+        );
+
+        server.panes.get_mut(modal).unwrap().output.clear();
+        server.panes.get_mut(modal).unwrap().wait_item = None;
+        assert!(handle_key(&mut server, id, click));
+        assert!(server.panes.get(modal).unwrap().output.is_empty());
     }
 }
