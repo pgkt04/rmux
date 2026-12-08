@@ -519,14 +519,25 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
         .insert(PaneFlags::STYLECHANGED | PaneFlags::THEMECHANGED);
     server.options.set_parent(p.options, Some(options));
     let destination = server.windows.get_mut(dst_w).expect("destination window");
-    for order in [&mut destination.panes, &mut destination.z_order] {
-        let index = order
+    let before = flags.contains(SpawnFlags::BEFORE);
+    let pane_index = if flags.contains(SpawnFlags::FULLSIZE) {
+        if before { 0 } else { destination.panes.len() }
+    } else {
+        destination
+            .panes
             .iter()
             .position(|p| *p == dst_wp)
             .expect("destination pane membership")
-            + usize::from(!flags.contains(SpawnFlags::BEFORE));
-        order.insert(index, src_wp);
-    }
+            + usize::from(!before)
+    };
+    destination.panes.insert(pane_index, src_wp);
+    let z_index = destination
+        .z_order
+        .iter()
+        .position(|p| *p == dst_wp)
+        .expect("destination pane membership")
+        + usize::from(!before);
+    destination.z_order.insert(z_index, src_wp);
     layout::assign_pane(server, lc, src_wp, false);
     super::swap_pane::palette_from_option(server, src_wp);
     server.effects.push_back(ModelEffect::RecalculateSizes);
@@ -840,6 +851,38 @@ mod tests {
         let command = command(&metadata::CMD_JOIN_PANE, &[(b'd', None)]);
         assert_eq!(execute(&mut server, &command, item), CmdReturn::Normal);
         assert_eq!(server.windows.get(w).unwrap().active, Some(a));
+    }
+
+    #[test]
+    fn fullsize_join_inserts_at_head_or_tail() {
+        let mut server = Server::default();
+        let s = create_session(&mut server, b"fullsize");
+        let (dst_w, dst_wl, a) = create_window(&mut server, s, 0);
+        let b = split(&mut server, dst_w, a);
+        let c = split(&mut server, dst_w, b);
+        let (src_w, src_wl, x) = create_window(&mut server, s, 1);
+        let y = split(&mut server, src_w, x);
+
+        let dst = source(&server, dst_wl, b);
+        let src_x = source(&server, src_wl, x);
+        let first_item = item(&mut server, src_x, dst);
+        let before_full = command(&metadata::CMD_JOIN_PANE, &[(b'f', None), (b'b', None)]);
+        assert_eq!(
+            execute(&mut server, &before_full, first_item),
+            CmdReturn::Normal
+        );
+        assert_eq!(server.windows.get(dst_w).unwrap().panes, [x, a, b, c]);
+        assert_eq!(server.windows.get(dst_w).unwrap().z_order, [a, x, b, c]);
+
+        let src_y = source(&server, src_wl, y);
+        let second_item = item(&mut server, src_y, dst);
+        let after_full = command(&metadata::CMD_JOIN_PANE, &[(b'f', None)]);
+        assert_eq!(
+            execute(&mut server, &after_full, second_item),
+            CmdReturn::Normal
+        );
+        assert_eq!(server.windows.get(dst_w).unwrap().panes, [x, a, b, c, y]);
+        assert_eq!(server.windows.get(dst_w).unwrap().z_order, [a, x, b, y, c]);
     }
 
     #[test]
