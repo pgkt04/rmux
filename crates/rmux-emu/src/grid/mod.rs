@@ -364,10 +364,16 @@ impl GridLine {
         if gce.flags.contains(GridCellFlags::BG256) {
             bg.0 |= ColourFlags::_256.bits() as i32;
         }
+        let flags = gce.flags & !(GridCellFlags::FG256 | GridCellFlags::BG256);
+        let data = if flags.contains(GridCellFlags::PADDING) {
+            PADDING_CELL.data
+        } else {
+            utf8::Utf8Data::set(c.data)
+        };
         GridCell {
-            data: utf8::Utf8Data::set(c.data),
+            data,
             attr: GridAttributes(u16::from(c.attr)),
-            flags: gce.flags & !(GridCellFlags::FG256 | GridCellFlags::BG256),
+            flags,
             fg,
             bg,
             us: Colour::DEFAULT,

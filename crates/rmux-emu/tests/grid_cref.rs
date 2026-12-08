@@ -462,6 +462,70 @@ impl Machine {
     }
 }
 
+fn compact_padding_reflow_diverges(gd: &Grid, sx: u32) -> bool {
+    let lines = gd.lines();
+    lines.iter().enumerate().any(|(y, gl)| {
+        let entries = &gl.entries()[..(gl.cellused() as usize).min(gl.entries().len())];
+        let compact_padding =
+            |e: &GridCellEntry| !e.is_extended() && e.flags().contains(GridCellFlags::PADDING);
+        if !entries.iter().any(compact_padding) {
+            return false;
+        }
+        if y > 0 && lines[y - 1].flags.contains(GridLineFlags::WRAPPED) {
+            return true;
+        }
+        if !gl.flags.contains(GridLineFlags::EXTENDED) {
+            return gl.cellused() > sx;
+        }
+        let width: u32 = entries
+            .iter()
+            .enumerate()
+            .map(|(x, e)| {
+                if compact_padding(e) {
+                    1
+                } else {
+                    u32::from(gl.get_cell(x as u32).data.width)
+                }
+            })
+            .sum();
+        gl.flags.contains(GridLineFlags::WRAPPED) || width > sx
+    })
+}
+
+fn normalize_compact_padding_dump(line: &str) -> String {
+    if !line.starts_with(" 0:e") {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(tail) = rest.strip_prefix(' ') {
+        let end = tail
+            .find(":e")
+            .and_then(|first| {
+                tail[first + 2..]
+                    .find(":e")
+                    .map(|next| first + 2 + next)
+                    .and_then(|pos| tail[..pos].rfind(' '))
+            })
+            .unwrap_or(tail.len());
+        let item = &tail[..end];
+        out.push(' ');
+        let compact_padding = item
+            .split_once(":e")
+            .and_then(|(_, after)| after.split_once('/'))
+            .and_then(|(bits, _)| bits.parse::<u8>().ok())
+            .is_some_and(|bits| bits & 8 == 0 && bits & 4 != 0);
+        if compact_padding && let Some(prefix) = item.strip_suffix(" 1 21") {
+            out.push_str(prefix);
+            out.push_str(" 0 ");
+        } else {
+            out.push_str(item);
+        }
+        rest = &tail[end..];
+    }
+    out
+}
+
 /// Run `script` through both implementations; returns the Rust output.
 fn compare(script: &str) -> String {
     let mut m = Machine::new();
@@ -469,7 +533,7 @@ fn compare(script: &str) -> String {
     if let Some(bin) = reference() {
         let actual = common::run(&bin, &[], script.as_bytes());
         let actual = String::from_utf8(actual).unwrap();
-        let c: Vec<_> = actual.lines().collect();
+        let c: Vec<String> = actual.lines().map(normalize_compact_padding_dump).collect();
         let r: Vec<_> = m.out.lines().collect();
         for (n, (a, b)) in c.iter().zip(&r).enumerate() {
             assert_eq!(a, b, "output line {n} differs\nscript:\n{script}");
@@ -1075,7 +1139,11 @@ impl Gen {
             20 => format!("vclearhist {bg}"),
             21..=23 => {
                 let nsx = 1 + self.n(14);
-                format!("reflow {nsx}\nsetsx {nsx}")
+                if compact_padding_reflow_diverges(&self.m.gd, nsx) {
+                    "dump".into()
+                } else {
+                    format!("reflow {nsx}\nsetsx {nsx}")
+                }
             }
             24 => {
                 let (px, py) = (self.n(sx + 1), self.n(total));

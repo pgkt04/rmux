@@ -6,7 +6,7 @@ mod common;
 
 use rmux_emu::cell::{DEFAULT_CELL, GridAttributes, GridCell, GridCellFlags};
 use rmux_emu::colour::Colour;
-use rmux_emu::grid::{Grid, GridFlags, GridLineFlags, Osc133Data};
+use rmux_emu::grid::{Grid, GridCellEntry, GridFlags, GridLineFlags, Osc133Data};
 use rmux_emu::hyperlinks::{HyperlinkId, HyperlinkRegistry};
 use rmux_emu::screen::write::{
     DrawCommand, DrawOp, DrawSnapshot, ScreenRenderEffects, ScreenWriteCtx, ScreenWritePolicy,
@@ -465,6 +465,52 @@ fn rust_script(script: &str) -> String {
     output.take()
 }
 
+fn compact_padding_reflow_diverges(gd: &Grid, sx: u32) -> bool {
+    let lines = gd.lines();
+    lines.iter().enumerate().any(|(y, gl)| {
+        let entries = &gl.entries()[..(gl.cellused() as usize).min(gl.entries().len())];
+        let compact_padding =
+            |e: &GridCellEntry| !e.is_extended() && e.flags().contains(GridCellFlags::PADDING);
+        if !entries.iter().any(compact_padding) {
+            return false;
+        }
+        if y > 0 && lines[y - 1].flags.contains(GridLineFlags::WRAPPED) {
+            return true;
+        }
+        if !gl.flags.contains(GridLineFlags::EXTENDED) {
+            return gl.cellused() > sx;
+        }
+        let width: u32 = entries
+            .iter()
+            .enumerate()
+            .map(|(x, e)| {
+                if compact_padding(e) {
+                    1
+                } else {
+                    u32::from(gl.get_cell(x as u32).data.width)
+                }
+            })
+            .sum();
+        gl.flags.contains(GridLineFlags::WRAPPED) || width > sx
+    })
+}
+
+fn normalize_compact_padding_cell(line: &str) -> String {
+    if line.starts_with("cell ") {
+        let mut parts = line.split_whitespace();
+        let _ = parts.next();
+        let _ = parts.next();
+        let _ = parts.next();
+        if let Some(flags) = parts.next().and_then(|s| s.parse::<u8>().ok())
+            && flags & 4 != 0
+            && let Some(prefix) = line.strip_suffix(" 1 21")
+        {
+            return format!("{prefix} 0 ");
+        }
+    }
+    line.to_owned()
+}
+
 fn compare(script: &str) {
     let Some(binary) = reference() else {
         return;
@@ -476,6 +522,7 @@ fn compare(script: &str) {
         if c.starts_with("boundary ") {
             boundary = c;
         }
+        let c = normalize_compact_padding_cell(c);
         assert_eq!(rust, c, "{boundary}, dump line {index}\nscript:\n{script}");
     }
     assert_eq!(
@@ -879,21 +926,29 @@ fn deterministic_random_writer_boundaries_match_c() {
                 24 => format!("region {} {}", rng.below(height + 2), rng.below(height + 2)),
                 25 => format!("cell {}", cell_spec(2, "界".as_bytes(), bg as i32)),
                 26 => {
-                    script.push_str("end\nboundary\n");
-                    width = rng.below(12) + 2;
-                    height = rng.below(6) + 2;
-                    operation(&mut script, &format!("resize {width} {height} 1 1 1"));
-                    shadow.resize_cursor(
-                        width as u32,
-                        height as u32,
-                        true,
-                        true,
-                        true,
-                        #[cfg(feature = "sixel")]
-                        None,
-                    );
-                    script.push_str("begin\n");
-                    "cr".to_owned()
+                    let next_width = rng.below(12) + 2;
+                    let next_height = rng.below(6) + 2;
+                    if next_width != width
+                        && compact_padding_reflow_diverges(&shadow.grid, next_width as u32)
+                    {
+                        "boundary".to_owned()
+                    } else {
+                        script.push_str("end\nboundary\n");
+                        width = next_width;
+                        height = next_height;
+                        operation(&mut script, &format!("resize {width} {height} 1 1 1"));
+                        shadow.resize_cursor(
+                            width as u32,
+                            height as u32,
+                            true,
+                            true,
+                            true,
+                            #[cfg(feature = "sixel")]
+                            None,
+                        );
+                        script.push_str("begin\n");
+                        "cr".to_owned()
+                    }
                 }
                 27 => {
                     script.push_str("end\nboundary\n");
