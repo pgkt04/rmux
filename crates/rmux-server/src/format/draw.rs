@@ -258,7 +258,8 @@ impl Target<'_, '_> {
         }
 
         if width_list == 0 {
-            merge_after(s, LEFT, width_after, self.octx);
+            update_ranges(frs, LIST, 0, 0, 0);
+            merge_after(s, LEFT, width_left, width_after, frs, self.octx);
             self.draw_none(available, s, frs);
             return;
         }
@@ -324,7 +325,8 @@ impl Target<'_, '_> {
         }
 
         if width_list == 0 {
-            merge_after(s, CENTRE, width_after, self.octx);
+            update_ranges(frs, LIST, 0, 0, 0);
+            merge_after(s, CENTRE, width_centre, width_after, frs, self.octx);
             self.draw_none(available, s, frs);
             return;
         }
@@ -405,7 +407,8 @@ impl Target<'_, '_> {
         }
 
         if width_list == 0 {
-            merge_after(s, RIGHT, width_after, self.octx);
+            update_ranges(frs, LIST, 0, 0, 0);
+            merge_after(s, RIGHT, width_right, width_after, frs, self.octx);
             self.draw_none(available, s, frs);
             return;
         }
@@ -538,10 +541,23 @@ impl Target<'_, '_> {
     }
 }
 
-/// The no-list fallback copies `after` into its alignment section at that
-/// section's cursor; `fast_copy` leaves the cursor, so the copied cells lie
-/// beyond the section width (`format-draw.c:268-270,371-373,479-481`).
-fn merge_after(s: &mut [Screen], index: usize, width_after: u32, octx: &mut ScreenWriteCtx<'_>) {
+fn merge_after(
+    s: &mut [Screen],
+    index: usize,
+    width: u32,
+    width_after: u32,
+    frs: &mut Vec<Range>,
+    octx: &mut ScreenWriteCtx<'_>,
+) {
+    update_ranges(frs, index, 0, 0, width);
+    update_ranges(frs, AFTER, width, 0, width_after);
+
+    for fr in frs.iter_mut() {
+        if fr.index == AFTER {
+            fr.index = index;
+        }
+    }
+
     let (front, back) = s.split_at_mut(AFTER);
     let mut sink = ScreenOnlySink;
     let mut ctx = ScreenWriteCtx::start(
@@ -552,7 +568,9 @@ fn merge_after(s: &mut [Screen], index: usize, width_after: u32, octx: &mut Scre
         #[cfg(feature = "sixel")]
         None,
     );
+    ctx.cursormove(width as i32, 0, false);
     ctx.fast_copy(&back[0], 0, 0, width_after, 1);
+    ctx.cursormove((width + width_after) as i32, 0, false);
     ctx.finish();
 }
 
