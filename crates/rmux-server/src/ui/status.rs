@@ -510,15 +510,20 @@ pub fn status_message_set(
     text: &[u8],
 ) {
     log_debug!("status_message_set: {}", String::from_utf8_lossy(text));
-    let Some(c) = c else {
+    let client_with_session = match c {
+        None => None,
+        Some(c) => match srv.clients.get(c) {
+            None => return,
+            Some(cl) if cl.session.is_none() => None,
+            Some(_) => Some(c),
+        },
+    };
+    let Some(c) = client_with_session else {
         let mut m = b"message: ".to_vec();
         m.extend_from_slice(text);
         crate::server::run::add_message(srv, &m);
         return;
     };
-    if srv.clients.get(c).is_none() {
-        return;
-    }
     status_message_clear(srv, c);
     status_push_screen(srv, c);
     let name = srv
@@ -1104,5 +1109,60 @@ mod tests {
         assert!(sl.active.is_none());
         assert_eq!(sl.active().grid.sx(), 1);
         assert_eq!(sl.references, 0);
+    }
+
+    #[test]
+    fn status_message_set_skips_sessionless_client() {
+        use crate::model::session::{SessionCreate, session_create};
+        use crate::options::environment::Environment;
+
+        let mut srv = Server::new();
+        let mut sessionless = Client::new(None, (0, 0));
+        sessionless.name = Some(b"/dev/pts/1".to_vec());
+        let c1 = srv.clients.insert(sessionless).unwrap();
+
+        status_message_set(&mut srv, Some(c1), 500, false, false, false, b"hello");
+
+        let cl1 = srv.clients.get(c1).unwrap();
+        assert!(cl1.message.text.is_none());
+        assert!(cl1.message.timer.is_none());
+        assert!(!cl1.flags.contains(ClientFlags::REDRAWSTATUS));
+        assert_eq!(cl1.status.references, 0);
+        assert_eq!(
+            srv.message_log.entries.back().map(|e| e.msg.as_slice()),
+            Some(b"message: hello".as_slice())
+        );
+
+        let options = srv.options.create(Some(srv.options.global_s));
+        let sid = session_create(
+            &mut srv,
+            SessionCreate {
+                prefix: None,
+                name: Some(b"s".to_vec()),
+                cwd: b"/tmp".to_vec(),
+                environment: Environment::new(),
+                options,
+                termios: None,
+            },
+        );
+        let mut attached = Client::new(None, (0, 0));
+        attached.name = Some(b"/dev/pts/2".to_vec());
+        attached.session = Some(sid);
+        let c2 = srv.clients.insert(attached).unwrap();
+
+        status_message_set(&mut srv, Some(c2), 500, false, false, false, b"attached");
+
+        let cl2 = srv.clients.get(c2).unwrap();
+        assert_eq!(
+            cl2.message.text.as_ref().map(|t| t.as_bytes()),
+            Some(b"attached".as_slice())
+        );
+        assert!(cl2.message.timer.is_some());
+        assert!(cl2.flags.contains(ClientFlags::REDRAWSTATUS));
+        assert_eq!(cl2.status.references, 1);
+        assert_eq!(
+            srv.message_log.entries.back().map(|e| e.msg.as_slice()),
+            Some(b"/dev/pts/2 message: attached".as_slice())
+        );
     }
 }
