@@ -19,7 +19,7 @@ import re
 import subprocess
 import sys
 
-PIN = "853977c7"
+PIN = "fb035009"
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUTPUT = os.path.join(
     HERE, "..", "crates", "rmux-util", "src", "utf8", "tables.rs"
@@ -62,7 +62,7 @@ def whitespace(utf8_c):
 
 def skin_tone_bases(combined_c):
     body = between(
-        combined_c, "/* Emoji skin tone modifiers. */", "if (w >= 0x1F3FB && w <= 0x1F3FF)"
+        combined_c, "/* Emoji modifier bases. */", "if (w >= 0x1F3FB && w <= 0x1F3FF)"
     )
     return [int(wc, 16) for wc in re.findall(r"case 0x([0-9A-Fa-f]+):", body)]
 

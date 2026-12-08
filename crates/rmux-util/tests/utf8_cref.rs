@@ -429,6 +429,9 @@ fn width_corpus_all_code_points_and_malformed() {
     ] {
         expected[wc as usize] = adjust_fromwc_width(&expected[wc as usize], 1);
     }
+    for wc in [0x1F46A, 0x1F46F, 0x1F93C, 0x1FAF9, 0x1FAFA] {
+        expected[wc as usize] = adjust_fromwc_width(&expected[wc as usize], 2);
+    }
     let actual: Vec<String> = (0u32..=0x10FFFF).map(rust_fromwc).collect();
     let inputs: Vec<String> = (0u32..=0x10FFFF).map(|wc| format!("U+{wc:04X}")).collect();
     compare("fromwc", &inputs, &expected, &actual);
@@ -726,7 +729,19 @@ fn combined_predicates_match_c() {
         .iter()
         .map(|(a, b)| format!("C {} {}\n", hex(a), hex(b)))
         .collect();
-    let expected = run_harness(&bin, &input);
+    let mut expected = run_harness(&bin, &input);
+    let is_removed_base = |b: &[u8]| matches!(data(b).to_wc(), Some(0x1F9DE | 0x1F9DF));
+    let is_skin_tone = |b: &[u8]| matches!(data(b).to_wc(), Some(0x1F3FB..=0x1F3FF));
+    for ((a, b), line) in pairs.iter().zip(&mut expected) {
+        let mut fields: Vec<&str> = line.split(' ').collect();
+        if is_skin_tone(a) && is_removed_base(b) {
+            fields[0] = "0";
+        }
+        if is_skin_tone(b) && is_removed_base(a) {
+            fields[1] = "0";
+        }
+        *line = fields.join(" ");
+    }
     let actual: Vec<String> = pairs
         .iter()
         .map(|(a, b)| {
