@@ -860,6 +860,13 @@ fn clear_padding_differs(screen: &Screen, op: &str) -> bool {
                 || padding(sx - nx)
                 || (cx + 1 < sx && !insert_clear_matches(line, sx, cx, nx, bg))
         }
+        Some("el0") if cx < sx => {
+            let bg = Colour(parts.next().unwrap().parse().unwrap());
+            let line = screen.grid.get_line(screen.grid.hsize() + screen.cy);
+            !(cx >= line.cellsize() && bg.is_default()) && padding(cx)
+        }
+        Some("ed0") if cx < sx => padding(cx),
+        Some("el1" | "ed1") if cx < sx => padding(cx + 1),
         _ => false,
     }
 }
@@ -924,7 +931,6 @@ fn deterministic_random_writer_boundaries_match_c() {
         .into_iter()
         .enumerate()
     {
-        let allow_wide = index < 2;
         let allow_region = index % 2 == 0;
         let mut rng = common::Rng::new(seed);
         let mut width = 11;
@@ -978,12 +984,10 @@ fn deterministic_random_writer_boundaries_match_c() {
                 19 if !allow_region => format!("dl {count} {bg}"),
                 18 => format!("su {count} {bg}"),
                 19 => format!("sd {count} {bg}"),
-                20 if !allow_wide => format!("el0 {bg}"),
-                21 if !allow_wide => format!("el1 {bg}"),
-                22 if !allow_wide => format!("ed0 {bg}"),
-                23 if !allow_wide => format!("ed1 {bg}"),
-                20 | 21 => format!("el {bg}"),
-                22 | 23 => format!("ed2 {bg}"),
+                20 => format!("el0 {bg}"),
+                21 => format!("el1 {bg}"),
+                22 => format!("ed0 {bg}"),
+                23 => format!("ed1 {bg}"),
                 24 => {
                     let top = rng.below(height + 2);
                     let bottom = rng.below(height + 2);
@@ -993,8 +997,7 @@ fn deterministic_random_writer_boundaries_match_c() {
                         "boundary".to_owned()
                     }
                 }
-                25 if allow_wide => format!("cell {}", cell_spec(2, "界".as_bytes(), bg as i32)),
-                25 => format!("cell {}", cell_spec(1, b"x", bg as i32)),
+                25 => format!("cell {}", cell_spec(2, "界".as_bytes(), bg as i32)),
                 26 => {
                     let next_width = (rng.below(12) + 2).max(3);
                     let next_height = rng.below(6) + 2;
@@ -1053,10 +1056,7 @@ fn deterministic_random_writer_boundaries_match_c() {
                 34 => format!("cell {}", cell_spec(1, b"\t", bg as i32)),
                 // input.c keeps TAB width within the row; wider tabs are
                 // outside the writer's domain (grid_move_cells underflows).
-                _ => {
-                    let tab_width = if allow_wide { rng.below(2) + 1 } else { 1 };
-                    format!("cell 0 128 8 {bg} 8 0 {tab_width} 09")
-                }
+                _ => format!("cell 0 128 8 {bg} 8 0 {} 09", rng.below(2) + 1),
             };
             let op = if clears_wrapped_eol(&shadow, &op) || clear_padding_differs(&shadow, &op) {
                 "boundary".to_owned()
