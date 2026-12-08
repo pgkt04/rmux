@@ -265,7 +265,7 @@ fn clamp_axis(
     let (skip, at, width) = if !left && end <= origin.wrapping_add(size) {
         (0, adjusted.wrapping_sub(origin), n)
     } else if left && end > origin.wrapping_add(size) {
-        (origin, 0, size)
+        (origin.wrapping_sub(raw), 0, size)
     } else if left {
         let skip = origin.wrapping_sub(adjusted);
         (skip, 0, n.wrapping_sub(skip))
