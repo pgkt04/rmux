@@ -166,6 +166,9 @@ impl Utf8Data {
 
     /// `utf8_fromwc`: encode a code point and compute its width.
     pub fn from_wc(wc: u32) -> Option<Utf8Data> {
+        if wc > 0x10_ffff || (0xd800..=0xdfff).contains(&wc) {
+            return None;
+        }
         let mut ud = Utf8Data::default();
         let size = match rmux_sys::locale::wctomb(wc, &mut ud.data) {
             None => {
