@@ -35,7 +35,7 @@ impl Confirmation {
         {
             c.retval = retval;
         }
-        queue::continue_item(&mut server.queue, item);
+        queue::continue_item(server, item);
     }
 }
 impl StatusPromptInput for Confirmation {

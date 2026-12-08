@@ -24,6 +24,7 @@ impl CommandFlags {
     pub const CLIENT_CFLAG: Self = Self(8);
     pub const CLIENT_TFLAG: Self = Self(16);
     pub const CLIENT_CANFAIL: Self = Self(32);
+    pub const DEFERGUARD: Self = Self(64);
     pub const fn bits(self) -> u32 {
         self.0
     }

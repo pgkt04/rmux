@@ -136,7 +136,7 @@ impl RunShellState {
         match &self.command {
             RunShellCommand::None => {
                 if let Some(item) = self.item {
-                    queue::continue_item(&mut server.queue, item);
+                    queue::continue_item(server, item);
                 }
                 self.free(server);
             }
@@ -169,7 +169,7 @@ impl RunShellState {
                         }
                         Some(item) => {
                             queue::error(server, item, &msg);
-                            queue::continue_item(&mut server.queue, item);
+                            queue::continue_item(server, item);
                         }
                     }
                     state.free(server);
@@ -204,7 +204,7 @@ impl RunShellState {
                     },
                 }
                 if let Some(item) = self.item {
-                    queue::continue_item(&mut server.queue, item);
+                    queue::continue_item(server, item);
                 }
                 self.free(server);
             }
@@ -236,7 +236,7 @@ impl RunShellState {
             {
                 client.retval = retcode;
             }
-            queue::continue_item(&mut server.queue, item);
+            queue::continue_item(server, item);
         }
         self.free(server);
     }

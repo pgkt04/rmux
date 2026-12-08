@@ -252,7 +252,7 @@ pub fn execute_menu(server: &mut Server, command: &Command, item: QueueItemId) -
                 {
                     return;
                 }
-                crate::cmd::queue::continue_item(&mut server.queue, item);
+                crate::cmd::queue::continue_item(server, item);
             }),
         );
         return CmdReturn::Wait;

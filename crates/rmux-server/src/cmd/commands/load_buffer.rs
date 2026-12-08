@@ -68,7 +68,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
             if let Some(client) = clipboard {
                 let _ = server.clients.release(client);
             }
-            queue::continue_item(&mut server.queue, item);
+            queue::continue_item(server, item);
         }),
     );
     CmdReturn::Wait

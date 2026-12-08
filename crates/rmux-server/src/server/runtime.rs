@@ -357,7 +357,7 @@ fn cfg_done(server: &mut Server) -> CmdReturn {
     causes.show_causes(server, None);
     server.cfg.causes.extend(causes.causes);
     if let Some(item) = server.cfg.item.take() {
-        queue::continue_item(&mut server.queue, item);
+        queue::continue_item(server, item);
     }
     CfgRuntime::load_prompt_history(server);
     CmdReturn::Normal
@@ -475,7 +475,7 @@ impl CfgRuntime for Server {
         queue::append(self, client, batch).expect("configuration queue client")
     }
     fn continue_cfg_item(&mut self, item: QueueItemId) {
-        queue::continue_item(&mut self.queue, item);
+        queue::continue_item(self, item);
     }
     fn new_cfg_state(&mut self) -> QueueStateId {
         new_state(self, None, None, QueueStateFlags::default())

@@ -1219,7 +1219,7 @@ pub static CMD_RUN_SHELL: CommandEntry = CommandEntry {
         kind: CmdFindType::Pane,
         flags: CmdFindFlags(64),
     },
-    flags: CommandFlags(0),
+    flags: CommandFlags(64),
 };
 pub static CMD_SAVE_BUFFER: CommandEntry = CommandEntry {
     name: b"save-buffer",

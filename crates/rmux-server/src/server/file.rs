@@ -1282,7 +1282,7 @@ pub fn start_pane_input(
             cancel(server, file);
         } else if notice == FileNotice::Done || error != 0 {
             finished = true;
-            queue::continue_item(&mut server.queue, item);
+            queue::continue_item(server, item);
         } else {
             let _ = super::run::pane_parse_buffer(server, pane, bytes);
         }

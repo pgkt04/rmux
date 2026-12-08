@@ -59,7 +59,7 @@ resize-window	resizew	aADLRt:Ux:y:	0	1	4	[-aADLRU] [-x width] [-y height] [-t ta
 respawn-pane	respawnp	c:e:Ekt:	0	-1	0	[-Ek] [-c start-directory] [-e environment] [-t target-pane] [shell-command [argument ...]]
 respawn-window	respawnw	c:e:Ekt:	0	-1	0	[-Ek] [-c start-directory] [-e environment] [-t target-window] [shell-command [argument ...]]
 rotate-window	rotatew	Dt:UZ	0	0	0	[-DUZ] [-t target-window]
-run-shell	run	bd:Ct:Es:c:	0	-1	0	[-bCE] [-c start-directory] [-d delay] [-t target-pane] [shell-command [argument ...]]
+run-shell	run	bd:Ct:Es:c:	0	-1	64	[-bCE] [-c start-directory] [-d delay] [-t target-pane] [shell-command [argument ...]]
 save-buffer	saveb	ab:	1	1	4	[-a] [-b buffer-name] path
 select-layout	selectl	Enopt:	0	1	4	[-Enop] [-t target-pane] [layout-name]
 select-pane	selectp	DdegLlMmP:RT:t:UZ	0	0	0	[-DdeLlMmRUZ] [-T title] [-t target-pane]

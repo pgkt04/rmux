@@ -217,7 +217,7 @@ impl WaitChannels {
 
 fn resume(server: &mut Server, outcome: WaitOutcome) -> CmdReturn {
     for id in outcome.resumed {
-        queue::continue_item(&mut server.queue, id);
+        queue::continue_item(server, id);
     }
     outcome.retval
 }
@@ -328,7 +328,7 @@ fn event_cb(server: &mut Server, payload: &mut EventPayload, sink: EventSinkId) 
         return;
     };
     let wei = server.wait_event_items.remove(index);
-    queue::continue_item(&mut server.queue, wei.item);
+    queue::continue_item(server, wei.item);
     event_free(server, wei);
 }
 
@@ -361,7 +361,7 @@ fn event(server: &mut Server, name: &[u8], command: &Command, item: QueueItemId)
         return match index {
             Some(index) => {
                 let wei = server.wait_event_items.remove(index);
-                queue::continue_item(&mut server.queue, wei.item);
+                queue::continue_item(server, wei.item);
                 event_free(server, wei);
                 CmdReturn::Normal
             }
@@ -393,7 +393,7 @@ pub fn client_lost(server: &mut Server, client: ClientId) {
     while index < server.wait_event_items.len() {
         if item_client(server, server.wait_event_items[index].item) == Some(client) {
             let wei = server.wait_event_items.remove(index);
-            queue::continue_item(&mut server.queue, wei.item);
+            queue::continue_item(server, wei.item);
             event_free(server, wei);
         } else {
             index += 1;
@@ -408,19 +408,19 @@ pub fn client_lost(server: &mut Server, client: ClientId) {
         .collect();
     let resumed = server.wait_channels.client_lost(|wi| owned.contains(&wi));
     for id in resumed {
-        queue::continue_item(&mut server.queue, id);
+        queue::continue_item(server, id);
     }
 }
 
 /// `cmd_wait_for_flush` (`cmd-wait-for.c:517-545`).
 pub fn flush(server: &mut Server) {
     for wei in std::mem::take(&mut server.wait_event_items) {
-        queue::continue_item(&mut server.queue, wei.item);
+        queue::continue_item(server, wei.item);
         event_free(server, wei);
     }
     let resumed = server.wait_channels.flush();
     for id in resumed {
-        queue::continue_item(&mut server.queue, id);
+        queue::continue_item(server, id);
     }
 }
 

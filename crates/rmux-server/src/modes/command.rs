@@ -101,7 +101,7 @@ fn defer_mode(
             {
                 return;
             }
-            queue::continue_item(&mut server.queue, item);
+            queue::continue_item(server, item);
         }),
     );
     CmdReturn::Wait

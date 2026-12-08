@@ -152,7 +152,7 @@ impl SourceFileState {
             self.read_current(server);
         } else {
             self.complete(server);
-            queue::continue_item(&mut server.queue, item);
+            queue::continue_item(server, item);
         }
     }
 }
