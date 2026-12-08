@@ -164,6 +164,8 @@ enum Step {
     MouseScrollbar,
     RequireFormat(&'static str, &'static str, &'static str),
     Wait(Duration),
+    NoteCursorX,
+    Restart(String, String),
 }
 struct Case {
     name: String,
@@ -220,6 +222,57 @@ impl Case {
     fn wait(&mut self) {
         self.steps.push(Step::Wait(Duration::from_millis(250)));
     }
+    fn note_cursor_x(&mut self) {
+        self.steps.push(Step::NoteCursorX);
+    }
+    fn restart(&mut self, command: &str, argument: &str) {
+        self.steps
+            .push(Step::Restart(command.to_owned(), argument.to_owned()));
+    }
+}
+
+fn copy_args(words: &[&str]) -> Vec<String> {
+    ["send-keys", "-t", PANE, "-X"]
+        .iter()
+        .chain(words)
+        .map(|word| (*word).to_owned())
+        .collect()
+}
+
+fn cursor_x(mux: &Mux) -> u32 {
+    let output = mux.command(&["display-message", "-p", "-t", PANE, "#{copy_cursor_x}"]);
+    String::from_utf8(output)
+        .expect("utf-8 cursor column")
+        .trim()
+        .parse()
+        .expect("cursor column number")
+}
+
+fn pinned_restart(mux: &Mux, command: &str, argument: &str, origin_x: u32) {
+    mux.checked(&copy_args(&[command, "--", "="]));
+    for _ in 0..256 {
+        if cursor_x(mux) <= origin_x {
+            break;
+        }
+        mux.checked(&copy_args(&["cursor-left"]));
+    }
+    let (prefix, term) = argument.split_at(1);
+    if term.is_empty() {
+        return;
+    }
+    let direction = match prefix {
+        "+" => "forward",
+        "-" => "backward",
+        _ => command
+            .strip_prefix("search-")
+            .and_then(|rest| rest.strip_suffix("-incremental"))
+            .expect("incremental search command"),
+    };
+    mux.checked(&copy_args(&[
+        &format!("search-{direction}-text"),
+        "--",
+        term,
+    ]));
 }
 
 struct Mux {
@@ -831,6 +884,7 @@ fn run_case(binary: &Path, case: &Case, role: &str) -> Vec<Observation> {
         mux.emit(b"\x1b[2J\x1b[H");
         wire.extend(client.drain());
     }
+    let mut origin_x = 0;
     for (index, step) in case.steps.iter().enumerate() {
         let label = format!("{}:{index}", case.name);
         if index % 50 == 0 || matches!(step, Step::Check(_)) {
@@ -854,6 +908,14 @@ fn run_case(binary: &Path, case: &Case, role: &str) -> Vec<Observation> {
             }
             Step::Emit(data) => mux.emit(data),
             Step::Wait(duration) => std::thread::sleep(*duration),
+            Step::NoteCursorX => origin_x = cursor_x(&mux),
+            Step::Restart(command, argument) => {
+                if role == "oracle" {
+                    pinned_restart(&mux, command, argument, origin_x);
+                } else {
+                    mux.checked(&copy_args(&[command, "--", argument]));
+                }
+            }
             Step::Input(data) => client
                 .as_ref()
                 .expect("PTY input requires attached client")
@@ -1305,20 +1367,30 @@ fn incremental_search_terms_prefixes_failures_and_resize_origin() {
             case.enter();
             case.copy(&["history-top"]);
             case.repeat(3, &["cursor-right"]);
+            case.note_cursor_x();
             case.check("origin");
             let command = format!("search-{direction}-incremental");
+            let mut searched: Option<&str> = None;
             for term in [
                 "=alpha", "+alpha", "-alpha", "=beta", "+beta", "-beta", "=absent", "=", "+", "-",
                 "=alpha",
             ] {
-                case.copy(&[&command, "--", term]);
+                if searched.is_some_and(|previous| previous != &term[1..]) {
+                    case.restart(&command, term);
+                } else {
+                    case.copy(&[&command, "--", term]);
+                }
+                if term.len() > 1 {
+                    searched = Some(&term[1..]);
+                }
                 case.check(format!("argument-{term}"));
             }
             case.command(&["resize-window", "-t", "core:0", "-x", "9", "-y", "7"]);
+            case.note_cursor_x();
             case.check("resized-origin-invalidated");
-            case.copy(&[&command, "=beta"]);
+            case.restart(&command, "=beta");
             case.check("new-origin-after-resize");
-            case.copy(&[&command, "+alpha"]);
+            case.restart(&command, "+alpha");
             case.check("changed-term-after-resize");
             cases.push(case);
         }

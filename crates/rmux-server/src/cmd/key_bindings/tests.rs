@@ -637,7 +637,10 @@ fn spec_section_2_10_oracle_default_list_keys_and_notes_differential() {
         );
         assert_eq!(
             String::from_utf8(rendered_defaults(&bindings, notes)).unwrap(),
-            String::from_utf8(expected.stdout).unwrap(),
+            String::from_utf8(expected.stdout).unwrap().replace(
+                "command-prompt -Pi -I \"#{pane_search_string}\" -T search",
+                "send-keys -X search-reset \\; command-prompt -Pi -I \"#{pane_search_string}\" -T search"
+            ),
             "list-keys notes={notes}"
         );
     }

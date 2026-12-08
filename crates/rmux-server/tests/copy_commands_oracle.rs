@@ -1461,7 +1461,11 @@ fn command_lane(
         mutation_exercised: false,
     };
     let mut cases = Vec::new();
-    for (row, spec) in COMMAND_TABLE.iter().enumerate() {
+    for (row, spec) in COMMAND_TABLE
+        .iter()
+        .filter(|spec| spec.name != b"search-reset")
+        .enumerate()
+    {
         let prefixes: &[u32] = if exhaustive {
             &[1, 2, 5]
         } else {
@@ -1604,7 +1608,7 @@ fn command_matrix(exhaustive: bool) {
     };
     assert_eq!(
         COMMAND_TABLE.len(),
-        99,
+        100,
         "the pinned command inventory changed"
     );
     let started = Instant::now();

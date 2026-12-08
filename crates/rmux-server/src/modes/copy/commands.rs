@@ -117,7 +117,7 @@ const ONE: ArgsParse = rule(b"", 1, 1);
 const OPT1: ArgsParse = rule(b"", 0, 1);
 
 /// `window_copy_cmd_table` (`window-copy.c:3288-3891`), in source order.
-pub static COMMAND_TABLE: [CopyCommandSpec; 99] = [
+pub static COMMAND_TABLE: [CopyCommandSpec; 100] = [
     row(
         b"append-selection",
         NONE,
@@ -418,6 +418,7 @@ pub static COMMAND_TABLE: [CopyCommandSpec; 99] = [
         Always,
         cmd_search_forward_incremental,
     ),
+    row(b"search-reset", NONE, false, Never, cmd_search_reset),
     row(b"search-reverse", NONE, false, Always, cmd_search_reverse),
     row(b"select-line", NONE, false, Always, cmd_select_line),
     row(b"select-word", NONE, false, Always, cmd_select_word),
@@ -2068,10 +2069,12 @@ fn incremental_search(
         return Move;
     };
     let mut action = Move;
+    let keys = motion::mode_keys(server, cs.mode);
     let Some(data) = state::data_mut(server, cs.mode) else {
         return Move;
     };
     data.timeout = false;
+    let saved = (data.cx, data.cy, data.oy);
     let (prefix, term) = match arg0.split_first() {
         Some((&prefix, term)) => (prefix, term),
         None => (0, &arg0[..]),
@@ -2085,9 +2088,9 @@ fn incremental_search(
         data.cy = data.search.y.unwrap_or(data.cy);
         data.oy = data.search.o.unwrap_or(data.oy);
         let row = data.backing_y();
-        let cx = motion::cursor_limit(server, cs.mode, row, false);
+        let limit = motion::cursor_limit(server, cs.mode, row, false);
         if let Some(data) = state::data_mut(server, cs.mode) {
-            data.cx = cx;
+            data.cx = data.cx.min(limit);
         }
         action = Redraw;
     }
@@ -2117,9 +2120,26 @@ fn incremental_search(
     };
     if !found {
         search::clear_marks(server, cs.mode);
+        if keys == ModeKeys::Emacs
+            && let Some(data) = state::data_mut(server, cs.mode)
+        {
+            let scrolled = data.oy != saved.2;
+            (data.cx, data.cy, data.oy) = saved;
+            if scrolled {
+                search::search_marks(server, cs.mode, true);
+            }
+        }
         return Redraw;
     }
     action
+}
+
+fn cmd_search_reset(server: &mut Server, cs: &mut CopyCommandContext<'_>) -> CopyCommandAction {
+    if let Some(data) = state::data_mut(server, cs.mode) {
+        data.search.x = None;
+        data.search.y = None;
+    }
+    Nothing
 }
 
 fn cmd_search_backward_incremental(

@@ -37,6 +37,14 @@ for token in re.finditer(r'"(?:\\.|[^"\\])*"|DEFAULT_\w+|,', array):
         defaults.append(expand(array[position:token.start()]))
         position = token.end()
 assert len(defaults) == 308, len(defaults)
+upstream_overrides = {
+    "bind -Tcopy-mode C-r { command-prompt -P -T search -ip'(search up)' -I'#{pane_search_string}' { send -X search-backward-incremental -- '%%' } }":
+    "bind -Tcopy-mode C-r { send -X search-reset; command-prompt -P -T search -ip'(search up)' -I'#{pane_search_string}' { send -X search-backward-incremental -- '%%' } }",
+    "bind -Tcopy-mode C-s { command-prompt -P -T search -ip'(search down)' -I'#{pane_search_string}' { send -X search-forward-incremental -- '%%' } }":
+    "bind -Tcopy-mode C-s { send -X search-reset; command-prompt -P -T search -ip'(search down)' -I'#{pane_search_string}' { send -X search-forward-incremental -- '%%' } }",
+}
+for pinned, upstream in upstream_overrides.items():
+    defaults[defaults.index(pinned)] = upstream
 license_start = source.index("/*\n * Copyright")
 license_text = source[license_start:source.index(" */", license_start) + 3]
 lines = ["// Ported from tmux key-bindings.c @ 8f25579c", license_text,
