@@ -1384,6 +1384,9 @@ pub fn pane_key(
     if p.fd.is_none() || p.flags.contains(PaneFlags::INPUTOFF) {
         return Ok(());
     }
+    if key.is_mouse() && mouse.and_then(|m| m.target.pane) != Some(id) {
+        return Ok(());
+    }
     encode_pane_key(server, id, client, key, mouse.map(|m| &m.event), policy)?;
     let p = server.panes.get(id).ok_or(ModelError::StaleId)?;
     if !key.is_mouse() && option_number(server, p.options, b"synchronize-panes", 0) != 0 {
