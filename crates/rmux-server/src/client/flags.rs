@@ -26,9 +26,6 @@ use crate::server::protocol::{ProtocolMessage, ProtocolMessageKind};
 use rmux_util::bytes::cstr;
 use rmux_util::log_debug;
 
-/// C `sscanf("%u")`: optional leading whitespace, optional sign, at least
-/// one digit, unsigned wrap; anything after the digits is accepted and
-/// ignored. None when no number was scanned.
 fn scan_unsigned(input: &[u8]) -> Option<u32> {
     let mut rest = input;
     while let Some((first, tail)) = rest.split_first() {
@@ -50,13 +47,20 @@ fn scan_unsigned(input: &[u8]) -> Option<u32> {
         _ => false,
     };
     let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 {
+    if digits == 0 || digits != rest.len() {
         return None;
     }
-    let mut value: u32 = 0;
+    let mut value: u64 = 0;
     for digit in &rest[..digits] {
-        value = value.wrapping_mul(10).wrapping_add(u32::from(digit - b'0'));
+        match value
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(u64::from(digit - b'0')))
+        {
+            Some(v) => value = v,
+            None => return Some(u32::MAX),
+        }
     }
+    let value = value as u32;
     Some(if negative {
         value.wrapping_neg()
     } else {
@@ -73,8 +77,9 @@ fn control_flags(c: &mut Client, next: &[u8]) -> ClientFlags {
     }
     if let Some(value) = next.strip_prefix(b"pause-after=")
         && let Some(age) = scan_unsigned(value)
+        && age <= u32::MAX / 1000
     {
-        c.pause_age = age.wrapping_mul(1000);
+        c.pause_age = age * 1000;
         return ClientFlags::CONTROL_PAUSEAFTER;
     }
     if next == b"no-output" {
@@ -284,13 +289,14 @@ mod tests {
     fn pause_after_accepts_trailing_text_and_wraps() {
         let mut c = client(ClientFlags::CONTROL);
         apply_flags(&mut c, b"pause-after=7seconds");
-        assert_eq!(c.pause_age, 7000);
+        assert_eq!(c.pause_age, 0);
+        assert!(!c.flags.contains(ClientFlags::CONTROL_PAUSEAFTER));
         apply_flags(&mut c, b"pause-after= 2");
         assert_eq!(c.pause_age, 2000);
         apply_flags(&mut c, b"pause-after=4294967295");
-        assert_eq!(c.pause_age, 4_294_967_295u32.wrapping_mul(1000));
+        assert_eq!(c.pause_age, 2000);
         apply_flags(&mut c, b"pause-after=-1");
-        assert_eq!(c.pause_age, u32::MAX.wrapping_mul(1000));
+        assert_eq!(c.pause_age, 2000);
         // No digits: not a pause-after token, so nothing changes.
         c.pause_age = 5000;
         apply_flags(&mut c, b"pause-after=x");
@@ -299,6 +305,33 @@ mod tests {
         apply_flags(&mut c, b"pause-after");
         assert_eq!(c.pause_age, 0);
         assert!(c.flags.contains(ClientFlags::CONTROL_PAUSEAFTER));
+    }
+
+    #[test]
+    fn pause_after_rejects_trailing_text_and_overflow() {
+        let mut c = client(ClientFlags::CONTROL);
+        c.pause_age = 5000;
+        apply_flags(&mut c, b"pause-after=7seconds");
+        assert!(!c.flags.contains(ClientFlags::CONTROL_PAUSEAFTER));
+        assert_eq!(c.pause_age, 5000);
+        apply_flags(&mut c, b"pause-after=4294968");
+        assert!(!c.flags.contains(ClientFlags::CONTROL_PAUSEAFTER));
+        assert_eq!(c.pause_age, 5000);
+        apply_flags(&mut c, b"pause-after=4294967295");
+        assert!(!c.flags.contains(ClientFlags::CONTROL_PAUSEAFTER));
+        assert_eq!(c.pause_age, 5000);
+        apply_flags(&mut c, b"pause-after=-1");
+        assert!(!c.flags.contains(ClientFlags::CONTROL_PAUSEAFTER));
+        assert_eq!(c.pause_age, 5000);
+        apply_flags(&mut c, b"pause-after=18446744073709551616");
+        assert!(!c.flags.contains(ClientFlags::CONTROL_PAUSEAFTER));
+        assert_eq!(c.pause_age, 5000);
+        apply_flags(&mut c, b"pause-after=-18446744073709551616");
+        assert!(!c.flags.contains(ClientFlags::CONTROL_PAUSEAFTER));
+        assert_eq!(c.pause_age, 5000);
+        apply_flags(&mut c, b"pause-after=4294967");
+        assert!(c.flags.contains(ClientFlags::CONTROL_PAUSEAFTER));
+        assert_eq!(c.pause_age, 4_294_967_000);
     }
 
     #[test]
@@ -323,7 +356,7 @@ mod tests {
 
     #[test]
     fn scan_unsigned_matches_sscanf() {
-        assert_eq!(scan_unsigned(b"12abc"), Some(12));
+        assert_eq!(scan_unsigned(b"12abc"), None);
         assert_eq!(scan_unsigned(b"  +3"), Some(3));
         assert_eq!(scan_unsigned(b""), None);
         assert_eq!(scan_unsigned(b"-"), None);
@@ -331,5 +364,10 @@ mod tests {
             scan_unsigned(b"99999999999"),
             Some(99_999_999_999u64 as u32)
         );
+        assert_eq!(scan_unsigned(b"4294967296"), Some(0));
+        assert_eq!(scan_unsigned(b"-4294967295"), Some(1));
+        assert_eq!(scan_unsigned(b"18446744073709551615"), Some(u32::MAX));
+        assert_eq!(scan_unsigned(b"18446744073709551616"), Some(u32::MAX));
+        assert_eq!(scan_unsigned(b"-18446744073709551616"), Some(u32::MAX));
     }
 }

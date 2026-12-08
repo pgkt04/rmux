@@ -179,8 +179,6 @@ fn control_client_size(
     }
 }
 
-/// The `%<pane>:<rest>` split shared by `-A` and `-r`
-/// (`cmd-refresh-client.c:114-125, 149-160`): `sscanf(copy, "%%%u", &pane)`.
 fn split_pane_value(server: &Server, value: &[u8]) -> Option<(crate::ids::PaneId, Vec<u8>)> {
     let value = rmux_util::bytes::cstr(value);
     if value.first() != Some(&b'%') {
@@ -188,9 +186,7 @@ fn split_pane_value(server: &Server, value: &[u8]) -> Option<(crate::ids::PaneId
     }
     let colon = value.iter().position(|b| *b == b':')?;
     let (head, rest) = (&value[..colon], &value[colon + 1..]);
-    let mut sc = Scanner { s: head, i: 0 };
-    sc.literal(b'%')?;
-    let pane = sc.unsigned()?;
+    let pane = strtonum(&head[1..], 0, i64::from(u32::MAX)).ok()? as u32;
     let wp = pane_find_by_public_id(server, pane)?;
     Some((wp, rest.to_vec()))
 }
@@ -557,5 +553,27 @@ mod tests {
         assert_eq!(sc.unsigned(), Some(u32::MAX));
         let mut sc = Scanner { s: b"+", i: 0 };
         assert_eq!(sc.unsigned(), None);
+    }
+
+    #[test]
+    fn split_pane_value_rejects_trailing_and_out_of_range() {
+        let mut server = Server::new();
+        let window = crate::model::window::window_create(&mut server, 80, 24, 12, 20).unwrap();
+        let pane = crate::model::window::window_add_pane(
+            &mut server,
+            window,
+            None,
+            10,
+            crate::model::spawn::SpawnFlags::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            split_pane_value(&server, b"%0:pause"),
+            Some((pane, b"pause".to_vec()))
+        );
+        assert_eq!(split_pane_value(&server, b"%0extra:pause"), None);
+        assert_eq!(split_pane_value(&server, b"%0 :pause"), None);
+        assert_eq!(split_pane_value(&server, b"%4294967296:pause"), None);
+        assert_eq!(split_pane_value(&server, b"%-1:pause"), None);
     }
 }

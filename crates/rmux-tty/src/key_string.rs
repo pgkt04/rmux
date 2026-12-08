@@ -244,10 +244,9 @@ fn search_table(s: &[u8]) -> KeyCode {
             }
         }
     }
-    // sscanf(string, "User%u", &user) == 1 && user <= KEYC_NUSER
     if let Some(rest) = s.strip_prefix(b"User") {
-        if let Some((user, _)) = crate::keys::scan::scan_u(rest) {
-            if user <= KeyCode::NUSER {
+        if let Some((user, used)) = crate::keys::scan::scan_u(rest) {
+            if used == rest.len() && user <= KeyCode::NUSER {
                 return KeyCode(K::USER + u64::from(user));
             }
         }
