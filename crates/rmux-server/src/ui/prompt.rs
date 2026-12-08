@@ -507,6 +507,9 @@ pub fn prompt_update(pr: &mut Prompt, srv: &mut Server, msg: &[u8], input: Optio
     };
     pr.buffer = utf8::from_cstr(&tmp);
     pr.index = pr.buffer.len();
+    if pr.flags.contains(PromptFlags::COMMANDMODE) && pr.index != 0 {
+        pr.index -= 1;
+    }
     pr.hindex = [0; PROMPT_NTYPES];
     pr.closed = false;
     pr.native_undo.clear();
@@ -948,6 +951,9 @@ pub fn prompt_mouse(
         }
         width += u32::from(pr.buffer[idx].width);
         idx += 1;
+    }
+    if pr.flags.contains(PromptFlags::COMMANDMODE) && idx != 0 && idx >= pr.buffer.len() {
+        idx -= 1;
     }
     if idx == pr.index {
         return PromptKeyResult::Handled;
@@ -1721,6 +1727,12 @@ pub fn prompt_key(
             pr.native_undo.clear();
         }
         if !changed && !append {
+            if pr.flags.contains(PromptFlags::COMMANDMODE)
+                && pr.index != 0
+                && pr.index >= pr.buffer.len()
+            {
+                pr.index -= 1;
+            }
             *redraw = true;
             return PromptKeyResult::Handled;
         }
@@ -1763,6 +1775,9 @@ pub fn prompt_key(
     }
 
     // changed:
+    if pr.flags.contains(PromptFlags::COMMANDMODE) && pr.index != 0 && pr.index >= pr.buffer.len() {
+        pr.index -= 1;
+    }
     *redraw = true;
     if pr.flags.contains(PromptFlags::INCREMENTAL) {
         let cp = prefixed(prefix, &pr.buffer.to_bytes());
@@ -2526,5 +2541,59 @@ mod tests {
         let mut pr = prompt(b"select-lay", PromptFlags::default());
         prompt_key(&mut server, &mut pr, KeyCode(TAB), &mut redraw);
         assert_eq!(pr.input(), b"select-layout ");
+    }
+
+    #[test]
+    fn vi_command_mode_clamps_cursor_to_last_character() {
+        let mut server = Server::new();
+        let mut redraw = false;
+
+        let mut pr = prompt(b"abc", PromptFlags::COMMANDMODE);
+        pr.keys = ModeKeys::Vi;
+        pr.index = 0;
+
+        prompt_key(&mut server, &mut pr, KeyCode(b'$' as u64), &mut redraw);
+        assert_eq!(pr.index(), 2);
+
+        prompt_key(&mut server, &mut pr, KeyCode(b'l' as u64), &mut redraw);
+        assert_eq!(pr.index(), 2);
+
+        prompt_key(&mut server, &mut pr, KeyCode(b'x' as u64), &mut redraw);
+        assert_eq!(pr.input(), b"ab");
+        assert_eq!(pr.index(), 1);
+
+        pr.index = 0;
+        prompt_key(&mut server, &mut pr, KeyCode(b'w' as u64), &mut redraw);
+        assert_eq!(pr.index(), 1);
+
+        prompt_key(&mut server, &mut pr, KeyCode(b'D' as u64), &mut redraw);
+        assert_eq!(pr.input(), b"a");
+        assert_eq!(pr.index(), 0);
+
+        prompt_key(&mut server, &mut pr, KeyCode(b'x' as u64), &mut redraw);
+        assert_eq!(pr.input(), b"");
+        assert_eq!(pr.index(), 0);
+
+        prompt_update(&mut pr, &mut server, b":", Some(b"hello"));
+        assert_eq!(pr.index(), 4);
+
+        pr.index = 1;
+        redraw = false;
+        prompt_mouse(&mut pr, &mut server, 20, 0, 40, &mut redraw);
+        assert_eq!(pr.index(), 4);
+        assert!(redraw);
+
+        redraw = false;
+        prompt_mouse(&mut pr, &mut server, 25, 0, 40, &mut redraw);
+        assert_eq!(pr.index(), 4);
+        assert!(!redraw);
+
+        prompt_update(&mut pr, &mut server, b":", Some(b""));
+        assert_eq!(pr.index(), 0);
+
+        prompt_update(&mut pr, &mut server, b":", Some(b"abc"));
+        prompt_key(&mut server, &mut pr, KeyCode(b'A' as u64), &mut redraw);
+        assert!(!pr.flags.contains(PromptFlags::COMMANDMODE));
+        assert_eq!(pr.index(), 3);
     }
 }
