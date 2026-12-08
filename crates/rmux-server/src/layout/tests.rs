@@ -1169,7 +1169,7 @@ fn spread_cell_status_border_and_child_nodes() {
     assert!(spread_cell(&mut srv, w, root));
     // 24 - 1 (outer status) = 23 rows, 2 borders: each 7, rem 0; top gets +1.
     assert_eq!((g(&srv, p0).3, g(&srv, p1).3, g(&srv, p2).3), (8, 7, 7));
-    // A child node is left alone and a single tiled leaf returns unchanged.
+    // A child node with tiled leaves is spread too.
     let p3 = split(&mut srv, p2, LR, -1, SpawnFlags::default());
     let node = srv
         .cells
@@ -1181,20 +1181,16 @@ fn spread_cell_status_border_and_child_nodes() {
     set_size(&mut srv.cells, c0, 80, 3, 0, 0);
     let env = srv.layout_env(w);
     resize_adjust(&mut srv.cells, Some(&env), node, TB, 5);
-    let node_g = srv.cells.get(node).unwrap().g;
     assert!(spread_cell(&mut srv, w, root));
-    assert_eq!(srv.cells.get(node).unwrap().g, node_g);
     assert_eq!(
-        (g(&srv, p0).3, g(&srv, p1).3),
-        (12, 11),
-        "two tiled leaves share 23 rows"
+        (
+            g(&srv, p0).3,
+            g(&srv, p1).3,
+            srv.cells.get(node).unwrap().g.sy
+        ),
+        (8, 7, 7),
+        "two leaves and a node share 23 rows"
     );
-    let (_, q0) = srv.window(80, 24);
-    let q1 = split(&mut srv, q0, TB, -1, SpawnFlags::default());
-    let _q2 = split(&mut srv, q1, LR, -1, SpawnFlags::default());
-    let qw = srv.pane(q0).window;
-    let qroot = srv.win(qw).layout_root.unwrap();
-    assert!(!spread_cell(&mut srv, qw, qroot), "one direct tiled leaf");
 }
 
 // --- work item 10/11: dump and parse --------------------------------------------

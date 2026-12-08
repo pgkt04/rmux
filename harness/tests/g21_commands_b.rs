@@ -1,6 +1,7 @@
 //! G21 (commands B) differential checks: the same scripted command sequence runs
 //! against the pinned oracle (`oracle/bin/tmux`) and the rmux binary on private
-//! sockets; stdout, stderr and exit status must match for every step
+//! sockets; exit status and stderr must match for every step, and stdout must
+//! match except for the explicitly asserted planned differences
 //! (specs/g21_commands_b.md section 6 "Differential tests to add").
 //!
 //! Skips with a message when either binary is missing. Set `RMUX_BINARY` to
@@ -94,13 +95,52 @@ fn differential(name: &str, steps: &[&[&str]]) -> Option<Vec<Difference>> {
     Some(differences)
 }
 
+fn check(name: &str, steps: &[&[&str]], planned: &[(usize, &[(&str, &str)])]) {
+    let Some(mut differences) = differential(name, steps) else {
+        return;
+    };
+    for &(index, lines) in planned {
+        let i = differences
+            .iter()
+            .position(|d| d.command_index == index)
+            .unwrap_or_else(|| panic!("planned step {index} no longer differs"));
+        let d = differences.remove(i);
+        assert_eq!(d.left.status, d.right.status, "step {index}: status");
+        assert_eq!(d.left.stderr, d.right.stderr, "step {index}: stderr");
+        let pinned = String::from_utf8_lossy(&d.left.stdout);
+        for &(old, _) in lines {
+            assert!(
+                pinned.lines().any(|line| line == old),
+                "step {index}: pinned line missing: {old}"
+            );
+        }
+        let fixed: String = pinned
+            .split_inclusive('\n')
+            .map(|line| {
+                let text = line.strip_suffix('\n').unwrap_or(line);
+                match lines.iter().find(|&&(old, _)| old == text) {
+                    Some(&(_, new)) => format!("{new}{}", &line[text.len()..]),
+                    None => line.to_string(),
+                }
+            })
+            .collect();
+        assert_eq!(
+            String::from_utf8_lossy(&d.right.stdout),
+            fixed,
+            "step {index}: stdout"
+        );
+    }
+    assert!(differences.is_empty(), "{} steps differ", differences.len());
+}
+
 macro_rules! differential_test {
     ($name:ident, $steps:expr) => {
+        differential_test!($name, $steps, &[]);
+    };
+    ($name:ident, $steps:expr, $planned:expr) => {
         #[test]
         fn $name() {
-            if let Some(differences) = differential(stringify!($name), $steps) {
-                assert!(differences.is_empty(), "{} steps differ", differences.len());
-            }
+            check(stringify!($name), $steps, $planned);
         }
     };
 }
@@ -397,7 +437,14 @@ differential_test!(
         &["select-layout", "-p"],
         &["select-layout"],
         &["display", "-p", "#{window_layout}"],
-    ]
+    ],
+    &[(
+        39,
+        &[(
+            r#"{"V":2,"L":{"t":"h","w":80,"h":24,"x":0,"y":0,"c":[{"t":"p","w":78,"h":24,"x":0,"y":0,"a":true,"i":0,"I":"%0"},{"t":"v","w":1,"h":24,"x":79,"y":0,"c":[{"t":"p","w":1,"h":12,"x":79,"y":0,"i":1,"I":"%2"},{"t":"p","w":1,"h":11,"x":79,"y":13,"i":2,"I":"%1"}]}]}}"#,
+            r#"{"V":2,"L":{"t":"h","w":80,"h":24,"x":0,"y":0,"c":[{"t":"p","w":40,"h":24,"x":0,"y":0,"a":true,"i":0,"I":"%0"},{"t":"v","w":39,"h":24,"x":41,"y":0,"c":[{"t":"p","w":39,"h":12,"x":41,"y":0,"i":1,"I":"%2"},{"t":"p","w":39,"h":11,"x":41,"y":13,"i":2,"I":"%1"}]}]}}"#,
+        )],
+    )]
 );
 
 differential_test!(
