@@ -411,25 +411,22 @@ pub fn recalculate_sizes(
             ResizeEffect::StatusCache(session),
         ));
     }
-    for i in 0..clients.len() {
-        if let Some(session) = clients[i].session {
-            if !clients[i].flags.intersects(ClientFlags::UNATTACHEDFLAGS) {
+    for client in clients.iter_mut() {
+        if let Some(session) = client.session {
+            if !client.flags.intersects(ClientFlags::UNATTACHEDFLAGS) {
                 server
                     .sessions
                     .get_mut(session)
                     .ok_or(super::state::ModelError::StaleId)?
                     .attached += 1;
             }
-        }
-        if ignore_client_size(&clients[i], clients) {
+        } else {
             continue;
         }
-        if clients[i].size.sy <= clients[i].status_lines
-            || clients[i].flags.contains(ClientFlags::CONTROL)
-        {
-            clients[i].flags.insert(ClientFlags::STATUSOFF);
+        if client.size.sy <= client.status_lines || client.flags.contains(ClientFlags::CONTROL) {
+            client.flags.insert(ClientFlags::STATUSOFF);
         } else {
-            clients[i].flags.remove(ClientFlags::STATUSOFF);
+            client.flags.remove(ClientFlags::STATUSOFF);
         }
     }
     let windows: Vec<_> = server.window_ids.values().copied().collect();
