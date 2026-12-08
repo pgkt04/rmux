@@ -990,7 +990,7 @@ pub fn input_request_reply(
                     InputReply::Clipboard(data) => {
                         let policy = clipboard_policy(server);
                         if matches!(policy, GetClipboard::Request | GetClipboard::Both) {
-                            if policy == GetClipboard::Both {
+                            if policy == GetClipboard::Both && !data.buf.is_empty() {
                                 let limit = option_number(
                                     server,
                                     server.options.global,
@@ -1213,6 +1213,70 @@ mod tests {
         assert_eq!(s.panes.get(id).unwrap().input_state.requests.len(), 1);
         input_request_timer(&mut s, id, 601).unwrap();
         assert_eq!(s.panes.get(id).unwrap().output, b"reply");
+    }
+    #[test]
+    fn empty_clipboard_reply_forwards_without_paste_buffer() {
+        use rmux_tty::term::terminfo::CapList;
+        use rmux_tty::tty::{Tty, TtyHostInfo, TtyOptions};
+        use rmux_util::bytes::ByteString;
+        use std::os::fd::AsFd;
+        let mut s = Server::new();
+        let global = s.options.global;
+        s.options.set_number_value(global, b"get-clipboard", 3);
+        let id = pane(&mut s);
+        let (master, slave, _) = rmux_sys::pty::openpty().unwrap();
+        let tio = rmux_sys::TermiosState::get(slave.as_fd()).unwrap();
+        let mut tty = Tty::new(slave, tio, TtyHostInfo::default());
+        tty.set_size(80, 24, 0, 0);
+        let caps: CapList = ["am=1", "clear=C", "cup=<p%p1%d,%p2%d>", "sgr0=Z"]
+            .iter()
+            .map(|c| ByteString::from(*c))
+            .collect();
+        tty.open(
+            &mut s.tparm,
+            b"fixture",
+            &caps,
+            &TtyOptions::default(),
+            None,
+        )
+        .unwrap();
+        let options = s.options.create(None);
+        let session = super::super::session::session_create(
+            &mut s,
+            super::super::session::SessionCreate {
+                prefix: None,
+                name: Some(b"s".to_vec()),
+                cwd: b"/".to_vec(),
+                environment: crate::options::environment::Environment::default(),
+                options,
+                termios: None,
+            },
+        );
+        let mut c = crate::client::Client::new(None, (0, 0));
+        c.session = Some(session);
+        c.tty = Some(tty);
+        let client = s.clients.insert(c).unwrap();
+        let request = make_request(
+            &mut s,
+            id,
+            RequestKind::Clipboard { clip: b'c' },
+            Some(client),
+            InputEnd::Bel,
+            100,
+        )
+        .unwrap();
+        s.clients
+            .get_mut(client)
+            .unwrap()
+            .input_requests
+            .push(request);
+        rmux_sys::fd::write(master.as_fd(), b"\x1b]52;c;\x07").unwrap();
+        let tty = s.clients.get_mut(client).unwrap().tty.as_mut().unwrap();
+        rmux_sys::client::poll_readable(tty.fd()).unwrap();
+        tty.on_readable();
+        crate::client::tty_io::drain_input(&mut s, client);
+        assert_eq!(s.panes.get(id).unwrap().output, b"\x1b]52;c;\x07");
+        assert!(crate::model::paste::paste_is_empty(&s));
     }
     #[test]
     fn most_active_client_first_on_tie() {

@@ -101,12 +101,16 @@ pub fn clipboard(buf: &[u8], ctx: &KeyDecodeContext) -> Recognition<ClipboardRep
     while !p.is_empty() && p[0] != b';' {
         p = &p[1..];
     }
-    if p.len() <= 1 {
+    if p.is_empty() {
         return consumed(None);
     }
-    p = &p[1..];
-    let Some(out) = base64::pton(p) else {
-        return consumed(None);
+    let out = if p.len() == 1 {
+        Vec::new()
+    } else {
+        let Some(out) = base64::pton(&p[1..]) else {
+            return consumed(None);
+        };
+        out
     };
     Complete(
         size,

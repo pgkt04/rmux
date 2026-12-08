@@ -944,8 +944,7 @@ fn clipboard_and_palette_replies() {
     for term in [b"\x07".as_slice(), b"\x1b\\"] {
         for selector in [b"".as_slice(), b"c", b"cp", b"s0"] {
             for payload in [
-                b"".as_slice(),
-                b"aGVsbG8=",
+                b"aGVsbG8=".as_slice(),
                 b"aGVsbG8",
                 b"!!!!",
                 b"aGVs bG8=\n",
