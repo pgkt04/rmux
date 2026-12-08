@@ -665,11 +665,14 @@ fn get_window_session(model: &dyn ModelView, fs: &mut CmdFindState, text: &[u8])
         return false;
     };
     set_link(model, fs, current, false);
+    let exact = fs.flags.contains(CmdFindFlags::EXACT_WINDOW);
+    if !exact && text == b"@" {
+        return set_link(model, fs, current, true);
+    }
     if text.starts_with(b"@") {
         fs.w = window_id(model, text);
         return fs.w.is_some() && best_link(model, fs);
     }
-    let exact = fs.flags.contains(CmdFindFlags::EXACT_WINDOW);
     if !exact && (text.starts_with(b"+") || text.starts_with(b"-")) {
         let Some((forward, n)) = offset(text) else {
             return false;
@@ -758,7 +761,7 @@ fn get_window(
     text: &[u8],
     only: bool,
 ) -> bool {
-    if text.starts_with(b"@") {
+    if text.starts_with(b"@") && text.len() > 1 {
         fs.w = window_id(model, text);
         return fs.w.is_some() && best_session_window(model, fs);
     }
@@ -899,6 +902,7 @@ fn map_window(s: &[u8]) -> &[u8] {
         b"{end}" => b"$",
         b"{next}" => b"+",
         b"{previous}" => b"-",
+        b"{current}" => b"@",
         _ => s,
     }
 }
@@ -1571,6 +1575,68 @@ pub(crate) mod tests {
             f.resolve(b"alpha:e*", CmdFindType::Window, CmdFindFlags::default())
                 .is_err()
         );
+    }
+    #[test]
+    fn current_window_token_in_window_part() {
+        let f = Fixture::new();
+        for text in [
+            b"alpha:@".as_slice(),
+            b"alpha:{current}",
+            b":@",
+            b":{current}",
+        ] {
+            let fs = f
+                .resolve(text, CmdFindType::Window, CmdFindFlags::default())
+                .unwrap();
+            assert_eq!(fs.s, Some(sid(0)), "{text:?}");
+            assert_eq!(fs.wl, Some(lid(0)), "{text:?}");
+            assert_eq!(fs.w, Some(wid(0)), "{text:?}");
+            assert_eq!(fs.wp, Some(pid(0)), "{text:?}");
+            assert_eq!(fs.idx, 2, "{text:?}");
+        }
+        for text in [b"beta:@".as_slice(), b"beta:{current}"] {
+            let fs = f
+                .resolve(text, CmdFindType::Window, CmdFindFlags::default())
+                .unwrap();
+            assert_eq!(fs.s, Some(sid(1)), "{text:?}");
+            assert_eq!(fs.wl, Some(lid(3)), "{text:?}");
+            assert_eq!(fs.w, Some(wid(2)), "{text:?}");
+            assert_eq!(fs.wp, Some(pid(4)), "{text:?}");
+            assert_eq!(fs.idx, 7, "{text:?}");
+        }
+        for text in [
+            b"@.2".as_slice(),
+            b"{current}.2",
+            b"alpha:@.2",
+            b"alpha:{current}.2",
+        ] {
+            let fs = f
+                .resolve(text, CmdFindType::Pane, CmdFindFlags::default())
+                .unwrap();
+            assert_eq!(fs.s, Some(sid(0)), "{text:?}");
+            assert_eq!(fs.wl, Some(lid(0)), "{text:?}");
+            assert_eq!(fs.w, Some(wid(0)), "{text:?}");
+            assert_eq!(fs.wp, Some(pid(1)), "{text:?}");
+            assert_eq!(fs.idx, 2, "{text:?}");
+        }
+        for text in [b"alpha:@".as_slice(), b":@"] {
+            let fs = f
+                .resolve(text, CmdFindType::Window, CmdFindFlags::WINDOW_INDEX)
+                .unwrap();
+            assert_eq!(fs.idx, 2, "{text:?}");
+        }
+        for text in [
+            b"alpha:=@".as_slice(),
+            b"alpha:={current}",
+            b":=@",
+            b":={current}",
+        ] {
+            assert!(
+                f.resolve(text, CmdFindType::Window, CmdFindFlags::default())
+                    .is_err(),
+                "{text:?}"
+            );
+        }
     }
     #[test]
     fn pane_target_all_parts_offsets_directions_descriptions() {
