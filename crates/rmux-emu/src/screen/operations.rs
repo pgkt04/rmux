@@ -373,28 +373,22 @@ impl ScreenWriteCtx<'_> {
 
     pub fn insertline(&mut self, count: u32, bg: Colour) {
         let y = self.screen.cy;
+        if y < self.screen.rupper || y > self.screen.rlower {
+            return;
+        }
         let height = self.screen.grid.sy();
         #[cfg(feature = "sixel")]
         self.image_check_line(y, height - y);
-        let in_region = y >= self.screen.rupper && y <= self.screen.rlower;
-        let affected = if in_region {
-            self.screen.rlower + 1 - y
-        } else {
-            height - y
-        };
+        let affected = self.screen.rlower + 1 - y;
         let count = count.max(1).min(affected);
         if count == 0 {
             return;
         }
         let snapshot = self.snapshot(true);
         let obscured = self.obscured();
-        if in_region {
-            self.screen
-                .grid
-                .view_insert_lines_region(self.screen.rlower, y, count, bg);
-        } else {
-            self.screen.grid.view_insert_lines(y, count, bg);
-        }
+        self.screen
+            .grid
+            .view_insert_lines_region(self.screen.rlower, y, count, bg);
         self.flush(false);
         if !self.should_draw(y, affected) {
             return;
@@ -408,39 +402,24 @@ impl ScreenWriteCtx<'_> {
 
     pub fn deleteline(&mut self, count: u32, bg: Colour) {
         let y = self.screen.cy;
+        if y < self.screen.rupper || y > self.screen.rlower {
+            return;
+        }
         let height = self.screen.grid.sy();
         #[cfg(feature = "sixel")]
         self.image_check_line(y, height - y);
-        let in_region = y >= self.screen.rupper && y <= self.screen.rlower;
-        let affected = if in_region {
-            self.screen.rlower + 1 - y
-        } else {
-            height - y
-        };
+        let affected = self.screen.rlower + 1 - y;
         let count = count.max(1).min(affected);
         if count == 0 {
             return;
         }
         let snapshot = self.snapshot(true);
         let obscured = self.obscured();
-        if in_region {
-            self.screen
-                .grid
-                .view_delete_lines_region(self.screen.rlower, y, count, bg);
-        } else {
-            self.screen.grid.view_delete_lines(y, count, bg);
-        }
+        self.screen
+            .grid
+            .view_delete_lines_region(self.screen.rlower, y, count, bg);
         self.flush(false);
-        let (dirty_y, dirty_count) = if in_region {
-            (y, affected)
-        } else {
-            // Unlike insertline, outside-region deletion dirties the region.
-            (
-                self.screen.rupper,
-                self.screen.rlower + 1 - self.screen.rupper,
-            )
-        };
-        if !self.should_draw(dirty_y, dirty_count) {
+        if !self.should_draw(y, affected) {
             return;
         }
         if !obscured || !self.policy.pane_backed {
