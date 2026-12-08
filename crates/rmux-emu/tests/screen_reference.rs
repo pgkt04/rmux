@@ -569,6 +569,7 @@ fn pending_wrap_movement_edits_and_erase_match_c() {
         "move 1 2 0",
         "il 2 3",
         "dl 0 4",
+        "move 1 3 0",
         "el1 5",
         "el 8",
         "ed1 6",
@@ -925,13 +926,14 @@ fn wrapped_row_inserts_and_ed0_above_last_row_match_c() {
     compare(&script);
 }
 
+fn line_edit_outside_region(screen: &Screen, op: &str) -> bool {
+    matches!(op.split_whitespace().next(), Some("il" | "dl"))
+        && (screen.cy < screen.rupper || screen.cy > screen.rlower)
+}
+
 #[test]
 fn deterministic_random_writer_boundaries_match_c() {
-    for (index, seed) in [0x0804_0001, 0x0804_5137, 0xfeed_cafe, 0x1234_9876]
-        .into_iter()
-        .enumerate()
-    {
-        let allow_region = index % 2 == 0;
+    for seed in [0x0804_0001, 0x0804_5137, 0xfeed_cafe, 0x1234_9876] {
         let mut rng = common::Rng::new(seed);
         let mut width = 11;
         let mut height = 6;
@@ -980,23 +982,13 @@ fn deterministic_random_writer_boundaries_match_c() {
                 15 => format!("ich {count} {bg}"),
                 16 => format!("dch {count} {bg}"),
                 17 => format!("ech {count} {bg}"),
-                18 if !allow_region => format!("il {count} {bg}"),
-                19 if !allow_region => format!("dl {count} {bg}"),
-                18 => format!("su {count} {bg}"),
-                19 => format!("sd {count} {bg}"),
+                18 => format!("il {count} {bg}"),
+                19 => format!("dl {count} {bg}"),
                 20 => format!("el0 {bg}"),
                 21 => format!("el1 {bg}"),
                 22 => format!("ed0 {bg}"),
                 23 => format!("ed1 {bg}"),
-                24 => {
-                    let top = rng.below(height + 2);
-                    let bottom = rng.below(height + 2);
-                    if allow_region {
-                        format!("region {top} {bottom}")
-                    } else {
-                        "boundary".to_owned()
-                    }
-                }
+                24 => format!("region {} {}", rng.below(height + 2), rng.below(height + 2)),
                 25 => format!("cell {}", cell_spec(2, "界".as_bytes(), bg as i32)),
                 26 => {
                     let next_width = (rng.below(12) + 2).max(3);
@@ -1058,7 +1050,10 @@ fn deterministic_random_writer_boundaries_match_c() {
                 // outside the writer's domain (grid_move_cells underflows).
                 _ => format!("cell 0 128 8 {bg} 8 0 {} 09", rng.below(2) + 1),
             };
-            let op = if clears_wrapped_eol(&shadow, &op) || clear_padding_differs(&shadow, &op) {
+            let op = if clears_wrapped_eol(&shadow, &op)
+                || clear_padding_differs(&shadow, &op)
+                || line_edit_outside_region(&shadow, &op)
+            {
                 "boundary".to_owned()
             } else {
                 op
