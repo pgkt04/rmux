@@ -2106,10 +2106,36 @@ pub fn model_value(
         b"pane_bottom" => FormatValue::Signed(i64::from(
             pane?.yoff.wrapping_add(pane?.sy as i32).wrapping_sub(1),
         )),
-        b"pane_at_left" => boolean(pane?.xoff == 0),
-        b"pane_at_right" => boolean(
-            pane?.xoff.wrapping_add(pane?.sx as i32) == server.windows.get(pane?.window)?.sx as i32,
-        ),
+        b"pane_at_left" => {
+            let pane = pane?;
+            let window = server.windows.get(pane.window)?;
+            let mut xoff = pane.xoff;
+            if window.sb_pos == crate::ui::scrollbar::PaneScrollbarPosition::Left
+                && crate::model::pane::pane_scrollbar_reserve(server, context.pane?)
+            {
+                xoff = xoff.wrapping_sub(
+                    pane.scrollbar_style
+                        .width
+                        .wrapping_add(pane.scrollbar_style.pad),
+                );
+            }
+            boolean(xoff == 0)
+        }
+        b"pane_at_right" => {
+            let pane = pane?;
+            let window = server.windows.get(pane.window)?;
+            let mut right = pane.xoff.wrapping_add(pane.sx as i32);
+            if window.sb_pos == crate::ui::scrollbar::PaneScrollbarPosition::Right
+                && crate::model::pane::pane_scrollbar_reserve(server, context.pane?)
+            {
+                right = right.wrapping_add(
+                    pane.scrollbar_style
+                        .width
+                        .wrapping_add(pane.scrollbar_style.pad),
+                );
+            }
+            boolean(right == window.sx as i32)
+        }
         b"pane_at_top" => boolean(
             pane?.yoff
                 == i32::from(crate::model::pane::pane_get_pane_status(server, context.pane?) == 1),
@@ -3544,5 +3570,87 @@ int main(int argc,char **argv) {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn pane_at_left_and_right_account_for_reserved_scrollbars() {
+        use crate::layout::{self, LayoutType};
+        use crate::model::{spawn::SpawnFlags, window};
+        use crate::ui::scrollbar::{PaneScrollbarPolicy, PaneScrollbarPosition};
+
+        let mut server = crate::model::Server::new();
+        let w = window::window_create(&mut server, 80, 24, 0, 0).unwrap();
+        let left =
+            window::window_add_pane(&mut server, w, None, 10, SpawnFlags::default()).unwrap();
+        window::window_set_active_pane(&mut server, w, left, false).unwrap();
+        layout::init(&mut server, w, left);
+        let lc = layout::split_pane(
+            &mut server,
+            left,
+            LayoutType::Leftright,
+            -1,
+            SpawnFlags::default(),
+        )
+        .unwrap();
+        let right =
+            window::window_add_pane(&mut server, w, Some(left), 10, SpawnFlags::default()).unwrap();
+        layout::assign_pane(&mut server, lc, right, false);
+        for p in [left, right] {
+            let pane = server.panes.get_mut(p).unwrap();
+            pane.scrollbar_style.width = 2;
+            pane.scrollbar_style.pad = 1;
+        }
+        let ctx = |p| FormatContext {
+            pane: Some(p),
+            window: Some(w),
+            ..FormatContext::default()
+        };
+
+        for pos in [PaneScrollbarPosition::Left, PaneScrollbarPosition::Right] {
+            let win = server.windows.get_mut(w).unwrap();
+            win.sb = PaneScrollbarPolicy::Always;
+            win.sb_pos = pos;
+            layout::fix_panes(&mut server, w, None);
+            assert_eq!(
+                model_value(&server, &ctx(left), b"pane_at_left")
+                    .unwrap()
+                    .bytes(),
+                b"1",
+                "left pane at_left for {pos:?}"
+            );
+            assert_eq!(
+                model_value(&server, &ctx(left), b"pane_at_right")
+                    .unwrap()
+                    .bytes(),
+                b"0",
+                "left pane at_right for {pos:?}"
+            );
+            assert_eq!(
+                model_value(&server, &ctx(right), b"pane_at_left")
+                    .unwrap()
+                    .bytes(),
+                b"0",
+                "right pane at_left for {pos:?}"
+            );
+            assert_eq!(
+                model_value(&server, &ctx(right), b"pane_at_right")
+                    .unwrap()
+                    .bytes(),
+                b"1",
+                "right pane at_right for {pos:?}"
+            );
+        }
+
+        let win = server.windows.get_mut(w).unwrap();
+        win.sb = PaneScrollbarPolicy::Modal;
+        win.sb_pos = PaneScrollbarPosition::Left;
+        layout::fix_panes(&mut server, w, None);
+        server.panes.get_mut(left).unwrap().xoff = 3;
+        assert_eq!(
+            model_value(&server, &ctx(left), b"pane_at_left")
+                .unwrap()
+                .bytes(),
+            b"0"
+        );
     }
 }
