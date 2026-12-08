@@ -613,6 +613,12 @@ fn matching(pattern: &[u8], text: &[u8], flags: &[u8]) -> ByteString {
     };
     bool_bytes(yes)
 }
+fn truncate_integer(value: f64) -> Option<f64> {
+    if value.is_nan() || value >= i64::MAX as f64 || value < i64::MIN as f64 {
+        return None;
+    }
+    Some((value as i64) as f64)
+}
 fn expression(
     tree: &mut FormatTree,
     rt: &mut dyn FormatRuntime,
@@ -640,8 +646,8 @@ fn expression(
         0
     };
     if !float {
-        left = rmux_sys::number::format_integer_operand(left);
-        right = rmux_sys::number::format_integer_operand(right);
+        left = truncate_integer(left)?;
+        right = truncate_integer(right)?;
     }
     let mut result = match m.args[0].as_slice() {
         b"+" => left + right,
@@ -658,7 +664,7 @@ fn expression(
         _ => return None,
     };
     if !float {
-        result = rmux_sys::number::format_integer_operand(result);
+        result = truncate_integer(result)?;
     }
     let mut out = Vec::new();
     rmux_sys::number::printf_fixed(&mut out, precision, result).ok()?;
