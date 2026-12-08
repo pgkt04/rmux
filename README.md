@@ -122,6 +122,12 @@ their own styling. Native layout and font sizing still follow the host.
 Use `/terminal-reprobe` in omp if the view gets stuck, or `PI_TUI_NATIVE=0 omp`
 to use text only.
 
+To attach without native rendering, run `rmux attach -f no-tsp` (or
+`rmux new -A -f no-tsp`). rmux then never asks that terminal for TSP: it gets
+the text view, and the panes it shows use text, as for any plain terminal.
+`refresh-client -f no-tsp` switches an attached client to text, and
+`refresh-client -f '!no-tsp'` lets it go native again.
+
 To update, run `rmux update`, then `rmux update-plugin`, then start a fresh
 omp. `rmux update` tells you when the bundled plugin changed;
 `rmux update-plugin --check` exits 10 when the bundled plugin differs from the

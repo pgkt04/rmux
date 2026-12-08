@@ -70,6 +70,10 @@ fn send_probe(server: &mut Server, client: ClientId, retry: bool) {
     let Some(c) = server.clients.get(client) else {
         return;
     };
+    if c.flags.contains(ClientFlags::NO_TSP) {
+        refuse_tsp(server, client);
+        return;
+    }
     if c.tsp.projection.is_some()
         || c.flags.contains(ClientFlags::CONTROL)
         || !c
@@ -151,6 +155,22 @@ fn send_probe(server: &mut Server, client: ClientId, retry: bool) {
     if let Some(c) = server.clients.get_mut(client) {
         c.tsp.timer = Some(timer);
     }
+}
+
+fn refuse_tsp(server: &mut Server, client: ClientId) {
+    cancel_probe_timer(server, client);
+    let Some(c) = server.clients.get_mut(client) else {
+        return;
+    };
+    for request in &mut c.tsp.requests {
+        if matches!(request.owner, RequestOwner::Detection) {
+            request.completed = true;
+            request.hello = None;
+        }
+    }
+    c.tsp.probe = ProbeRetry::default();
+    c.tsp.capability = Capability::Unsupported;
+    broker::recompute(server);
 }
 
 /// The client's TSP state and tty are still those of protocol `generation`.
@@ -1570,6 +1590,56 @@ mod tests {
         assert!(c.tsp.timer.is_none(), "the retry is cancelled");
         client_activity(&mut server, client);
         assert_eq!(probes_sent(&server, client), 0);
+    }
+
+    #[test]
+    fn no_tsp_client_is_never_probed_and_shows_text() {
+        let (mut server, pane, session, _) = fixture();
+        let client = add_client(&mut server, session);
+        let c = server.clients.get_mut(client).unwrap();
+        c.tsp.capability = Capability::Unknown;
+        c.flags.insert(ClientFlags::NO_TSP);
+        client_sync(&mut server, client);
+        assert_eq!(probes_sent(&server, client), 0);
+        let c = server.clients.get(client).unwrap();
+        assert_eq!(c.tsp.format(), "no");
+        assert!(c.tsp.timer.is_none());
+        assert_eq!(crate::tsp::contract::desired_view(&server, pane), "ansi");
+    }
+
+    #[test]
+    fn no_tsp_flag_closes_the_native_view_and_clearing_it_probes_again() {
+        let (mut server, pane, session, surface) = fixture();
+        let client = add_client(&mut server, session);
+        projection(&mut server, client, pane, surface);
+        assert_eq!(crate::tsp::contract::desired_view(&server, pane), "native");
+        crate::client::flags::set_flags(&mut server, client, b"no-tsp");
+        let c = server.clients.get(client).unwrap();
+        assert!(c.tsp.projection.is_none());
+        assert_eq!(c.tsp.format(), "no");
+        assert_eq!(probes_sent(&server, client), 0);
+        assert_eq!(crate::tsp::contract::desired_view(&server, pane), "ansi");
+        crate::client::flags::set_flags(&mut server, client, b"!no-tsp");
+        assert_eq!(probes_sent(&server, client), 1);
+        assert_eq!(crate::tsp::contract::desired_view(&server, pane), "pending");
+    }
+
+    #[test]
+    fn a_hello_after_no_tsp_is_set_does_not_make_the_client_native() {
+        let (mut server, _, session, _) = fixture();
+        let client = add_client(&mut server, session);
+        probe_client(&mut server, client);
+        crate::client::flags::set_flags(&mut server, client, b"no-tsp");
+        client_message(
+            &mut server,
+            client,
+            b'r',
+            br#"{"r":"hello","v":1,"kinds":["editor"],"credits":2}"#,
+        );
+        client_sentinel(&mut server, client, b"\x1b[?1;2c");
+        let c = server.clients.get(client).unwrap();
+        assert_eq!(c.tsp.format(), "no");
+        assert!(c.tsp.timer.is_none());
     }
 
     #[test]

@@ -1555,6 +1555,7 @@ pub fn client_flags(flags: ClientFlags, pause_age_ms: u32) -> ByteString {
         (ClientFlags::READONLY, b"read-only".as_slice()),
         (ClientFlags::SUSPENDED, b"suspended"),
         (ClientFlags::UTF8, b"UTF-8"),
+        (ClientFlags::NO_TSP, b"no-tsp"),
     ] {
         if flags.contains(flag) {
             append_list(&mut result, name);
@@ -2924,10 +2925,11 @@ mod tests {
             | ClientFlags::READONLY
             | ClientFlags::CONTROL_PAUSEAFTER
             | ClientFlags::UTF8
-            | ClientFlags::ATTACHED;
+            | ClientFlags::ATTACHED
+            | ClientFlags::NO_TSP;
         assert_eq!(
             client_flags(flags, 2500),
-            b"attached,control-mode,pause-after=2,read-only,UTF-8"
+            b"attached,control-mode,pause-after=2,read-only,UTF-8,no-tsp"
         );
     }
 
