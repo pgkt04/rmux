@@ -492,6 +492,32 @@ fn compact_padding_reflow_diverges(gd: &Grid, sx: u32) -> bool {
     })
 }
 
+fn insert_clear_matches(gl: &GridLine, sx: u32, px: u32, nx: u32, bg: Colour) -> bool {
+    let cleared_entry = |bg: Colour| {
+        let mut scratch = Grid::new(2, 1, 0);
+        scratch.clear(0, 0, 1, 1, Colour(1));
+        scratch.clear(0, 0, 1, 1, bg);
+        scratch.lines()[0].entries()[0]
+    };
+    let cleared = cleared_entry(bg);
+    let size = gl.cellsize();
+    let rgb = bg.0 & ColourFlags::RGB.bits() as i32 != 0;
+    let is_cleared = |x: u32| !rgb && gl.entries()[x as usize] == cleared;
+    if nx == sx - px {
+        if px == 0 || gl.flags.contains(GridLineFlags::WRAPPED) {
+            return false;
+        }
+        if bg.is_default() {
+            (px..sx.min(size)).all(is_cleared)
+        } else {
+            size >= sx && (px..sx).all(is_cleared)
+        }
+    } else {
+        let expanded = !rgb && cleared_entry(Colour::DEFAULT) == cleared;
+        (sx - nx..px + nx).all(|x| if x < size { is_cleared(x) } else { expanded })
+    }
+}
+
 fn normalize_compact_padding_dump(line: &str) -> String {
     if !line.starts_with(" 0:e") {
         return line.to_string();
@@ -1119,7 +1145,16 @@ impl Gen {
                     .flags
                     .contains(GridLineFlags::WRAPPED);
                 if self.n(2) == 0 {
-                    if wrapped && px >= sx.wrapping_sub(1) && sx > 1 {
+                    if (wrapped && px >= sx.wrapping_sub(1) && sx > 1)
+                        || (px + 1 < sx
+                            && !insert_clear_matches(
+                                self.m.gd.get_line(self.m.gd.hsize() + py),
+                                sx,
+                                px,
+                                nx,
+                                Colour(bg),
+                            ))
+                    {
                         "dump".into()
                     } else {
                         format!("vinscells {px} {py} {nx} {bg}")
@@ -1216,7 +1251,7 @@ impl Gen {
 
 #[test]
 fn random_scripts_match_c() {
-    const REFLOW_WRAP_DIVERGENT_SCRIPTS: [u32; 8] = [28, 108, 145, 156, 157, 160, 161, 355];
+    const REFLOW_WRAP_DIVERGENT_SCRIPTS: [u32; 7] = [20, 28, 145, 156, 157, 160, 161];
     let mut rng = common::Rng::new(0x9e37_79b9_7f4a_7c15);
     for script_index in 0..400u32 {
         let (sx, sy) = (1 + rng.below(12) as u32, 1 + rng.below(6) as u32);

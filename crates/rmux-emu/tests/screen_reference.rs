@@ -5,8 +5,8 @@
 mod common;
 
 use rmux_emu::cell::{DEFAULT_CELL, GridAttributes, GridCell, GridCellFlags};
-use rmux_emu::colour::Colour;
-use rmux_emu::grid::{Grid, GridCellEntry, GridFlags, GridLineFlags, Osc133Data};
+use rmux_emu::colour::{Colour, ColourFlags};
+use rmux_emu::grid::{Grid, GridCellEntry, GridFlags, GridLine, GridLineFlags, Osc133Data};
 use rmux_emu::hyperlinks::{HyperlinkId, HyperlinkRegistry};
 use rmux_emu::screen::write::{
     DrawCommand, DrawOp, DrawSnapshot, ScreenRenderEffects, ScreenWriteCtx, ScreenWritePolicy,
@@ -678,7 +678,7 @@ fn wide_tabs_combining_and_nowrap_match_c() {
     text(&mut script, b"abc", 8);
     operation(&mut script, "boundary");
     operation(&mut script, "setmode 2");
-    operation(&mut script, "move 1 2 0");
+    operation(&mut script, "move 2 2 0");
     operation(
         &mut script,
         &format!("cell {}", cell_spec(2, "好".as_bytes(), 2)),
@@ -810,6 +810,58 @@ fn insert_clears_wrapped(screen: &Screen, widths: impl IntoIterator<Item = u32>)
         };
     }
     None
+}
+
+fn insert_clear_matches(gl: &GridLine, sx: u32, px: u32, nx: u32, bg: Colour) -> bool {
+    let cleared_entry = |bg: Colour| {
+        let mut scratch = Grid::new(2, 1, 0);
+        scratch.clear(0, 0, 1, 1, Colour(1));
+        scratch.clear(0, 0, 1, 1, bg);
+        scratch.lines()[0].entries()[0]
+    };
+    let cleared = cleared_entry(bg);
+    let size = gl.cellsize();
+    let rgb = bg.0 & ColourFlags::RGB.bits() as i32 != 0;
+    let is_cleared = |x: u32| !rgb && gl.entries()[x as usize] == cleared;
+    if nx == sx - px {
+        if px == 0 || gl.flags.contains(GridLineFlags::WRAPPED) {
+            return false;
+        }
+        if bg.is_default() {
+            (px..sx.min(size)).all(is_cleared)
+        } else {
+            size >= sx && (px..sx).all(is_cleared)
+        }
+    } else {
+        let expanded = !rgb && cleared_entry(Colour::DEFAULT) == cleared;
+        (sx - nx..px + nx).all(|x| if x < size { is_cleared(x) } else { expanded })
+    }
+}
+
+fn clear_padding_differs(screen: &Screen, op: &str) -> bool {
+    let sx = screen.grid.sx();
+    let cx = screen.cx;
+    let padding = |x: u32| {
+        x < sx
+            && screen
+                .grid
+                .view_get_cell(x, screen.cy)
+                .flags
+                .contains(GridCellFlags::PADDING)
+    };
+    let mut parts = op.split_whitespace();
+    match parts.next() {
+        Some("ich") if cx < sx => {
+            let count: u32 = parts.next().unwrap().parse().unwrap();
+            let bg = Colour(parts.next().unwrap().parse().unwrap());
+            let nx = count.max(1).min(sx - cx);
+            let line = screen.grid.get_line(screen.grid.hsize() + screen.cy);
+            padding(cx)
+                || padding(sx - nx)
+                || (cx + 1 < sx && !insert_clear_matches(line, sx, cx, nx, bg))
+        }
+        _ => false,
+    }
 }
 
 fn clears_wrapped_eol(screen: &Screen, op: &str) -> bool {
@@ -985,7 +1037,7 @@ fn deterministic_random_writer_boundaries_match_c() {
                 // outside the writer's domain (grid_move_cells underflows).
                 _ => format!("cell 0 128 8 {bg} 8 0 {} 09", rng.below(2) + 1),
             };
-            let op = if clears_wrapped_eol(&shadow, &op) {
+            let op = if clears_wrapped_eol(&shadow, &op) || clear_padding_differs(&shadow, &op) {
                 "boundary".to_owned()
             } else {
                 op

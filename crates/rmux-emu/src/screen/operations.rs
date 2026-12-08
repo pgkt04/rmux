@@ -305,6 +305,8 @@ impl ScreenWriteCtx<'_> {
         self.image_check_line(self.screen.cy, 1);
         let snapshot = self.snapshot(false);
         let obscured = self.obscured();
+        self.clear_padding(self.screen.cx);
+        self.clear_padding(self.screen.grid.sx() - count);
         self.screen
             .grid
             .view_insert_cells(self.screen.cx, self.screen.cy, count, bg);
@@ -328,6 +330,8 @@ impl ScreenWriteCtx<'_> {
         self.image_check_line(self.screen.cy, 1);
         let snapshot = self.snapshot(false);
         let obscured = self.obscured();
+        self.clear_padding(self.screen.cx);
+        self.clear_padding(self.screen.cx + count);
         self.screen
             .grid
             .view_delete_cells(self.screen.cx, self.screen.cy, count, bg);
@@ -351,6 +355,8 @@ impl ScreenWriteCtx<'_> {
         self.image_check_line(self.screen.cy, 1);
         let snapshot = self.snapshot(false);
         let obscured = self.obscured();
+        self.clear_padding(self.screen.cx);
+        self.clear_padding(self.screen.cx + count);
         self.screen
             .grid
             .view_clear(self.screen.cx, self.screen.cy, count, 1, bg);
