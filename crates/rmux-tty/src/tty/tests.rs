@@ -689,6 +689,82 @@ fn setulc1_saves_underline_colour_in_cell_cache() {
 }
 
 #[test]
+fn bold_fg_palette_uses_bright_entry_before_dim() {
+    let (mut tty, _master, mut state) = fixture();
+    tty.term_mut().apply(
+        b"RGB=1:setrgbf=<f%p1%d,%p2%d,%p3%d>:setrgbb=<b%p1%d,%p2%d,%p3%d>",
+        false,
+        TtyTermFlags(0),
+    );
+    tty.term_mut().apply_overrides(&mut state, &[]);
+
+    let mut palette = ColourPalette::new();
+    palette.set(1, Colour::rgb(200, 0, 0));
+    palette.set(9, Colour::rgb(20, 40, 200));
+
+    let bold_red = GridCell {
+        attr: A::BRIGHT,
+        fg: Colour(1),
+        ..DEFAULT_CELL
+    };
+
+    let dim_style = crate::draw::TtyStyleCtx {
+        defaults: &DEFAULT_CELL,
+        palette: Some(&palette),
+        dim: 50,
+        hyperlinks: None,
+    };
+    tty.attributes(&mut state, &bold_red, Some(&dim_style));
+    assert_eq!(bytes(&mut tty), b"<f10,20,100>B");
+
+    tty.attributes(&mut state, &DEFAULT_CELL, None);
+    bytes(&mut tty);
+
+    let mut bright_only = ColourPalette::new();
+    bright_only.set(9, Colour::rgb(20, 40, 200));
+    let bright_only_dim = crate::draw::TtyStyleCtx {
+        defaults: &DEFAULT_CELL,
+        palette: Some(&bright_only),
+        dim: 50,
+        hyperlinks: None,
+    };
+    tty.attributes(&mut state, &bold_red, Some(&bright_only_dim));
+    assert_eq!(bytes(&mut tty), b"<f10,20,100>B");
+
+    tty.attributes(&mut state, &DEFAULT_CELL, None);
+    bytes(&mut tty);
+
+    let undimmed_style = crate::draw::TtyStyleCtx {
+        defaults: &DEFAULT_CELL,
+        palette: Some(&palette),
+        dim: 0,
+        hyperlinks: None,
+    };
+    tty.attributes(&mut state, &bold_red, Some(&undimmed_style));
+    assert_eq!(bytes(&mut tty), b"<f20,40,200>B");
+
+    tty.attributes(&mut state, &DEFAULT_CELL, None);
+    bytes(&mut tty);
+
+    let empty_palette = ColourPalette::new();
+    let empty_style = crate::draw::TtyStyleCtx {
+        defaults: &DEFAULT_CELL,
+        palette: Some(&empty_palette),
+        dim: 0,
+        hyperlinks: None,
+    };
+    tty.attributes(&mut state, &bold_red, Some(&empty_style));
+    assert_eq!(bytes(&mut tty), b"<f1>B");
+
+    tty.attributes(&mut state, &DEFAULT_CELL, None);
+    bytes(&mut tty);
+
+    tty.term_mut().apply(b"Nobr=1", false, TtyTermFlags(0));
+    tty.attributes(&mut state, &bold_red, Some(&dim_style));
+    assert_eq!(bytes(&mut tty), b"<f100,0,0>B");
+}
+
+#[test]
 fn colour_downgrade_tables_palette_theme_and_fallback() {
     let (mut tty, _master, mut state) = fixture();
     for colours in [8, 16, 256] {

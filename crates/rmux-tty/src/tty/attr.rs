@@ -74,8 +74,18 @@ impl Tty {
             if adjusted.bg == Colour::DEFAULT {
                 adjusted.bg = defaults.bg;
             }
-            adjusted.fg = palette_colour(palette, adjusted.fg);
-            adjusted.bg = palette_colour(palette, adjusted.bg);
+            if let Some(palette) = palette {
+                let mut c = adjusted.fg;
+                if c.0 < 8 && adjusted.attr.contains(A::BRIGHT) && !self.term().has(C::Nobr) {
+                    c.0 += 90;
+                }
+                if let Some(c) = palette.get(c) {
+                    adjusted.fg = c;
+                }
+                if let Some(c) = palette.get(adjusted.bg) {
+                    adjusted.bg = c;
+                }
+            }
         }
         adjusted.fg = self.map_theme_colour(adjusted.fg);
         adjusted.bg = self.map_theme_colour(adjusted.bg);
