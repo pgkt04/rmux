@@ -1670,8 +1670,9 @@ pub fn close_pane<H: LayoutHost>(host: &mut H, wp: PaneId) {
     host.fire_window_event(w, "window-layout-changed");
 }
 
-/// `layout_spread_cell` (`layout.c:1553-1618`): even out the direct tiled
-/// leaves of `parent`. Returns whether anything changed.
+/// `layout_spread_cell` (`layout.c:1553-1618`): even out the children of
+/// `parent` that are tiled or contain tiled leaves. Returns whether anything
+/// changed.
 pub fn spread_cell<H: LayoutHost>(host: &mut H, w: WindowId, parent: LayoutCellId) -> bool {
     let env = host.layout_env(w);
     let cells = host.cells_mut();
@@ -1679,7 +1680,7 @@ pub fn spread_cell<H: LayoutHost>(host: &mut H, w: WindowId, parent: LayoutCellI
     let number = p
         .children
         .iter()
-        .filter(|&&lc| cell_is_tiled(cells, lc))
+        .filter(|&&lc| tiled_or_has_tiled(cells, lc))
         .count() as u32;
     if number <= 1 {
         return false;
@@ -1715,7 +1716,7 @@ pub fn spread_cell<H: LayoutHost>(host: &mut H, w: WindowId, parent: LayoutCellI
     let mut changed = false;
     for i in 0..n {
         let lc = child_at(cells, parent, i);
-        if !cell_is_tiled(cells, lc) {
+        if !tiled_or_has_tiled(cells, lc) {
             continue;
         }
         let g = cell(cells, lc).g;
