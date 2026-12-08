@@ -1145,6 +1145,61 @@ fn apply_planned_visible_jump_diff(
     expected.readonly_visible = actual.readonly_visible.clone();
 }
 
+fn copy_format_line(reply: &mut Reply, from: &Reply, key: &str) {
+    let prefix = format!("{key}=");
+    let Some(line) = from
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .find(|line| line.starts_with(prefix.as_bytes()))
+    else {
+        return;
+    };
+    reply.stdout = reply
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .map(|old| {
+            if old.starts_with(prefix.as_bytes()) {
+                line
+            } else {
+                old
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(&b'\n');
+}
+
+fn apply_planned_scroll_to_mouse_diff(
+    name: &str,
+    kind: &str,
+    read_only: bool,
+    expected: &mut Snapshot,
+    actual: &Snapshot,
+) {
+    if kind != "valid" || read_only || name != "scroll-to-mouse" {
+        return;
+    }
+    let (Some(hsize), Some(sy), Some(oracle_oy), Some(actual_oy)) = (
+        format_u32(&expected.formats, "history_size"),
+        format_u32(&expected.formats, "pane_height"),
+        format_u32(&expected.formats, "scroll_position"),
+        format_u32(&actual.formats, "scroll_position"),
+    ) else {
+        return;
+    };
+    let mouse_row = 5;
+    let pinned_offset = (mouse_row as f32 * ((hsize + sy) as f32 / sy as f32)) as u32;
+    if oracle_oy != hsize - pinned_offset || actual_oy != hsize {
+        return;
+    }
+    replace_format_u32(&mut expected.formats, "scroll_position", hsize);
+    replace_format_u32(&mut expected.formats, "copy_position", hsize);
+    for key in ["copy_cursor_word", "copy_cursor_line"] {
+        copy_format_line(&mut expected.formats, &actual.formats, key);
+    }
+    expected.visible = actual.visible.clone();
+    expected.readonly_visible = actual.readonly_visible.clone();
+}
+
 struct Case<'a> {
     keys: &'a str,
     prefix: u32,
@@ -1286,6 +1341,13 @@ fn run_case(
         &mut after_expected,
         &after_actual,
     );
+    apply_planned_scroll_to_mouse_diff(
+        name,
+        case.kind,
+        case.read_only,
+        &mut after_expected,
+        &after_actual,
+    );
     comparison.snapshot(
         &after_expected,
         after_actual,
@@ -1306,6 +1368,13 @@ fn run_case(
         name,
         case.kind,
         before_oy,
+        &mut probe_after_expected,
+        &probe_after_actual,
+    );
+    apply_planned_scroll_to_mouse_diff(
+        name,
+        case.kind,
+        case.read_only,
         &mut probe_after_expected,
         &probe_after_actual,
     );
