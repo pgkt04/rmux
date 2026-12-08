@@ -379,6 +379,8 @@ pub fn spawn_pane(server: &mut Server, sc: &mut SpawnContext) -> Result<PaneId, 
     if empty {
         let p = server.panes.get_mut(pane).unwrap();
         p.flags.insert(PaneFlags::EMPTY);
+        p.pid = None;
+        p.tty.clear();
         p.base.mode.remove(rmux_emu::screen::ScreenMode::CURSOR);
         p.base.mode.insert(rmux_emu::screen::ScreenMode::CRLF);
         p.fd = None;
@@ -875,5 +877,38 @@ mod tests {
                 .find_map(|entry| entry.strip_prefix(b"PI_TUI_NATIVE=".as_slice()));
             assert_eq!(native, enabled.then_some(b"1".as_slice()));
         }
+    }
+
+    #[test]
+    fn empty_respawn_clears_pid_and_tty() {
+        let mut server = Server::new();
+        let options = server.options.create(Some(server.options.global_s));
+        let session = super::super::session::session_create(
+            &mut server,
+            super::super::session::SessionCreate {
+                prefix: None,
+                name: Some(b"empty-respawn".to_vec()),
+                cwd: b"/tmp".to_vec(),
+                environment: Environment::new(),
+                options,
+                termios: None,
+            },
+        );
+        let mut context = SpawnContext::new(session);
+        context.flags = SpawnFlags::EMPTY;
+        let link = spawn_window(&mut server, &mut context).unwrap();
+        let pane = context.pane.unwrap();
+        let p = server.panes.get_mut(pane).unwrap();
+        p.pid = Some(rmux_sys::ProcessId(4242));
+        p.tty = b"/dev/pts/42".to_vec();
+
+        context.winlink = Some(link);
+        context.flags = SpawnFlags::RESPAWN | SpawnFlags::KILL | SpawnFlags::EMPTY;
+        spawn_pane(&mut server, &mut context).unwrap();
+
+        let p = server.panes.get(pane).unwrap();
+        assert!(p.flags.contains(PaneFlags::EMPTY));
+        assert_eq!(p.pid, None);
+        assert!(p.tty.is_empty());
     }
 }
