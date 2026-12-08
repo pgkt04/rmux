@@ -983,7 +983,20 @@ pub(crate) fn reserve_key_input(
         0
     } else {
         let policy = key_policy(server);
-        crate::model::pane::pane_key_len(server, pane, key, mouse, &policy).max(raw_len)
+        let mouse = mouse.filter(|_| key.is_mouse()).map(|event| {
+            let (_, ox, oy, _, _) = crate::client::lifecycle::window_offset(server, id);
+            crate::client::ResolvedMouseEvent {
+                event: *event,
+                target: crate::client::MouseTarget {
+                    status_at: crate::ui::status::status_at_line(server, id),
+                    status_lines: crate::ui::status::status_line_size(server, id),
+                    ox,
+                    oy,
+                    ..crate::client::MouseTarget::default()
+                },
+            }
+        });
+        crate::model::pane::pane_key_len(server, pane, key, mouse.as_ref(), &policy).max(raw_len)
     };
     if !crate::tsp::input::reserve_decoded_input(server, pane, id, consumed, bytes) {
         return Err(());
@@ -1912,6 +1925,48 @@ mod tests {
         assert!(handle_key(&mut server, id, status_move));
         while queue::next(&mut server, Some(id)) != 0 {}
         assert!(server.panes.get(pane).unwrap().output.is_empty());
+    }
+
+    #[test]
+    fn switching_mouse_reservation_covers_viewport_offset() {
+        use std::os::fd::AsFd;
+        let mut server = Server::new();
+        let (id, _window, pane) = attached_client(&mut server);
+        let (master, _child) = std::os::unix::net::UnixStream::pair().unwrap();
+        {
+            let p = server.panes.get_mut(pane).unwrap();
+            p.fd = Some(master.into());
+            p.base.mode.insert(
+                rmux_emu::screen::ScreenMode::MOUSE_STANDARD
+                    | rmux_emu::screen::ScreenMode::MOUSE_SGR,
+            );
+            p.tsp = Some(crate::tsp::broker::PaneTspState {
+                renderer: crate::tsp::broker::Renderer::Switching,
+                ..Default::default()
+            });
+        }
+        let (_pty, slave, _) = rmux_sys::pty::openpty().unwrap();
+        let tio = rmux_sys::TermiosState::get(slave.as_fd()).unwrap();
+        let mut tty = rmux_tty::tty::Tty::new(slave, tio, rmux_tty::tty::TtyHostInfo::default());
+        tty.set_window_offset(true, 10, 0, 20, 8);
+        let c = server.clients.get_mut(id).unwrap();
+        c.tty = Some(tty);
+        c.flags.insert(ClientFlags::STATUSOFF);
+
+        let mut click = KeyEvent::new(KeyCode(SpecialKey::MOUSE));
+        click.mouse.sgr_type = b'M';
+        let encoded = b"\x1b[<0;11;1M".len();
+        let reservation = reserve_key_input(
+            &mut server,
+            id,
+            click.key,
+            Some(&click.mouse),
+            b"\x1b[<0;1;1M".len(),
+            0,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(reservation.bytes, encoded);
     }
 
     #[test]
