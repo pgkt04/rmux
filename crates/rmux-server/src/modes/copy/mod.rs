@@ -406,6 +406,9 @@ pub fn resize(server: &mut Server, mode: ModeId, sx: u32, sy: u32) {
     let Some(d) = boxed.downcast_mut::<CopyModeData>() else {
         return;
     };
+    if visible.grid.sx() == sx && visible.grid.sy() == sy {
+        return;
+    }
     visible.resize(
         sx,
         sy,
@@ -1165,5 +1168,64 @@ mod tests {
         assert!(!refresh_now(&mut server, view));
         assert!(!data(&server, view).unwrap().refresh_active);
         crate::model::pane::pane_reset_mode(&mut server, view.owner).unwrap();
+    }
+    #[test]
+    fn raising_buried_copy_mode_resizes_only_when_pane_size_changed() {
+        let (mut server, mode) = live_mode();
+        select::start_selection(&mut server, mode);
+        let view_driver: std::rc::Rc<dyn PaneModeDriver> = std::rc::Rc::new(CopyModeDriver {
+            kind: CopyModeKind::View,
+        });
+        let copy_driver: std::rc::Rc<dyn PaneModeDriver> = std::rc::Rc::new(CopyModeDriver {
+            kind: CopyModeKind::Copy {
+                source: None,
+                args: Args::default(),
+            },
+        });
+        crate::model::pane::pane_set_mode(
+            &mut server,
+            mode.owner,
+            b"view-mode",
+            crate::modes::WindowModeFlags::default(),
+            std::rc::Rc::clone(&view_driver),
+            false,
+        )
+        .unwrap();
+        let raised = crate::model::pane::pane_set_mode(
+            &mut server,
+            mode.owner,
+            b"copy-mode",
+            crate::modes::WindowModeFlags::default(),
+            std::rc::Rc::clone(&copy_driver),
+            false,
+        )
+        .unwrap();
+        assert_eq!(raised, Some(mode));
+        assert!(data(&server, mode).unwrap().selection.active);
+        crate::model::pane::pane_set_mode(
+            &mut server,
+            mode.owner,
+            b"view-mode",
+            crate::modes::WindowModeFlags::default(),
+            view_driver,
+            false,
+        )
+        .unwrap();
+        crate::model::pane::pane_resize(&mut server, mode.owner, 4, 2).unwrap();
+        let raised = crate::model::pane::pane_set_mode(
+            &mut server,
+            mode.owner,
+            b"copy-mode",
+            crate::modes::WindowModeFlags::default(),
+            copy_driver,
+            false,
+        )
+        .unwrap();
+        assert_eq!(raised, Some(mode));
+        let visible = screen(&server, mode).unwrap();
+        let backing = data(&server, mode).unwrap().backing.screen();
+        assert_eq!((visible.grid.sx(), visible.grid.sy()), (4, 2));
+        assert_eq!((backing.grid.sx(), backing.grid.sy()), (4, 2));
+        crate::model::pane::pane_reset_mode_all(&mut server, mode.owner).unwrap();
     }
 }

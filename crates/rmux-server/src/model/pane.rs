@@ -1146,6 +1146,20 @@ pub fn pane_set_mode(
         p.modes[position].screen = screen;
         mode_id
     };
+    if let Some(p) = server.panes.get_mut(id) {
+        p.flags
+            .insert(PaneFlags::REDRAW | PaneFlags::REDRAWSCROLLBAR | PaneFlags::CHANGED);
+        if name == b"copy-mode"
+            && let Some(resize_driver) = p
+                .modes
+                .iter()
+                .find(|m| m.id == mode)
+                .map(|m| Rc::clone(&m.driver))
+        {
+            let (sx, sy) = (p.sx, p.sy);
+            resize_driver.resize(server, mode, sx, sy);
+        }
+    }
     mode_changed(server, id, previous, true);
     Ok(Some(mode))
 }
