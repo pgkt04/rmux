@@ -254,6 +254,98 @@ fn discards_and_timer_cancellation() {
 }
 
 #[test]
+fn empty_osc52_clipboard_replies() {
+    use rmux_tty::keys::ClipboardReply;
+    use rmux_util::bytes::ByteString;
+
+    let mut dec = build(&[]);
+    let c = ctx();
+    let query = KeyDecodeContext {
+        flags: c.flags | TtyFlags::OSC52QUERY,
+        ..c
+    };
+
+    assert_eq!(
+        dec.next(b"\x1b]52;c;\x07", &c),
+        DecodeStep::Complete {
+            consumed: 8,
+            input: TtyInput::Clipboard(ClipboardReply {
+                clip: b'c',
+                data: Some(ByteString(Vec::new())),
+                query: false,
+            }),
+            cancel_timer: false,
+            theme_changed: false,
+        }
+    );
+    assert_eq!(
+        dec.next(b"\x1b]52;c;\x1b\\", &query),
+        DecodeStep::Complete {
+            consumed: 9,
+            input: TtyInput::Clipboard(ClipboardReply {
+                clip: b'c',
+                data: Some(ByteString(Vec::new())),
+                query: true,
+            }),
+            cancel_timer: false,
+            theme_changed: false,
+        }
+    );
+    assert_eq!(
+        dec.next(b"\x1b]52;;\x07", &c),
+        DecodeStep::Complete {
+            consumed: 7,
+            input: TtyInput::Clipboard(ClipboardReply {
+                clip: 0,
+                data: Some(ByteString(Vec::new())),
+                query: false,
+            }),
+            cancel_timer: false,
+            theme_changed: false,
+        }
+    );
+    assert_eq!(
+        dec.next(b"\x1b]52;cp;\x07", &c),
+        DecodeStep::Complete {
+            consumed: 9,
+            input: TtyInput::Clipboard(ClipboardReply {
+                clip: 0,
+                data: Some(ByteString(Vec::new())),
+                query: false,
+            }),
+            cancel_timer: false,
+            theme_changed: false,
+        }
+    );
+    assert_eq!(
+        dec.next(b"\x1b]52;c\x07", &c),
+        DecodeStep::Complete {
+            consumed: 7,
+            input: TtyInput::Clipboard(ClipboardReply {
+                clip: 0,
+                data: None,
+                query: false,
+            }),
+            cancel_timer: false,
+            theme_changed: false,
+        }
+    );
+    assert_eq!(
+        dec.next(b"\x1b]52;\x07", &c),
+        DecodeStep::Complete {
+            consumed: 6,
+            input: TtyInput::Clipboard(ClipboardReply {
+                clip: 0,
+                data: None,
+                query: false,
+            }),
+            cancel_timer: false,
+            theme_changed: false,
+        }
+    );
+}
+
+#[test]
 fn escape_time_delays() {
     let delay =
         |escape_time_ms: u32, flags: TtyFlags, requests: bool, bytes: &[u8], paste: bool| {
