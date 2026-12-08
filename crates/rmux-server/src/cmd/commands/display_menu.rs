@@ -226,6 +226,8 @@ pub fn execute_menu(server: &mut Server, command: &Command, item: QueueItemId) -
         .wp
         .filter(|pane| !crate::tsp::broker::pane_cell_ready(server, *pane))
     {
+        let inline_result = std::rc::Rc::new(std::cell::Cell::new(None));
+        let inline = std::rc::Rc::downgrade(&inline_result);
         crate::tsp::broker::defer_cell_ui(
             server,
             pane,
@@ -246,16 +248,19 @@ pub fn execute_menu(server: &mut Server, command: &Command, item: QueueItemId) -
                         }
                         _ => None,
                     });
-                if !failed
-                    && let Some((list, index)) = command
-                    && execute_menu(server, &list.commands[index], item) == CmdReturn::Wait
-                {
-                    return;
+                let result = if !failed && let Some((list, index)) = command {
+                    execute_menu(server, &list.commands[index], item)
+                } else {
+                    CmdReturn::Normal
+                };
+                if let Some(inline) = inline.upgrade() {
+                    inline.set(Some(result));
+                } else if result != CmdReturn::Wait {
+                    crate::cmd::queue::continue_item(server, item);
                 }
-                crate::cmd::queue::continue_item(server, item);
             }),
         );
-        return CmdReturn::Wait;
+        return inline_result.take().unwrap_or(CmdReturn::Wait);
     }
     let choice = if args.get(b'C') == Some(b"-".as_slice()) {
         -1
@@ -689,5 +694,52 @@ mod tests {
         let md = server.windows.get(w0).unwrap().menu.as_ref().unwrap();
         let cell = menu::menu_screen(md).grid.view_get_cell(1, 1);
         assert_eq!(cell.fg, rmux_emu::colour::Colour::from_raw(2));
+    }
+
+    #[test]
+    fn menu_completes_when_exited_native_pane_switches_inline() {
+        let mut server = Server::new();
+        server.cfg.finished = true;
+        let options = server.options.create(Some(server.options.global_s));
+        let s = crate::model::session::session_create(
+            &mut server,
+            crate::model::session::SessionCreate {
+                name: Some(b"exited".to_vec()),
+                prefix: None,
+                cwd: b"/tmp".to_vec(),
+                environment: crate::options::environment::Environment::default(),
+                options,
+                termios: None,
+            },
+        );
+        let w = window::window_create(&mut server, 80, 24, 12, 20).unwrap();
+        let p = window::window_add_pane(&mut server, w, None, 10, SpawnFlags::default()).unwrap();
+        window::window_set_active_pane(&mut server, w, p, false).unwrap();
+        layout::init(&mut server, w, p);
+        crate::model::session::session_attach(&mut server, s, w, 0).unwrap();
+        crate::model::session::session_select(&mut server, s, 0);
+        let pane = server.panes.get_mut(p).unwrap();
+        pane.tsp = Some(crate::tsp::broker::PaneTspState {
+            program_exited: true,
+            stock: false,
+            renderer: crate::tsp::broker::Renderer::Native,
+            ..Default::default()
+        });
+        let command = format!("display-menu -t %{} -x 0 -y 0 Item i nop", pane.public_id);
+        let mut client = crate::client::Client::new(None, (0, 0));
+        client.session = Some(s);
+        client.tty_sx = 80;
+        client.tty_sy = 24;
+        let tc = server.clients.insert(client).unwrap();
+
+        let list =
+            crate::cmd::parse::CommandParser::parse_from_string(&mut server, command.as_bytes())
+                .unwrap();
+        let batch = server.queue.get_command(list, None).unwrap();
+        crate::cmd::queue::append(&mut server, Some(tc), batch).unwrap();
+        while crate::cmd::queue::next(&mut server, Some(tc)) != 0 {}
+
+        assert!(server.queue.items.is_empty());
+        assert!(server.windows.get(w).unwrap().menu.is_some());
     }
 }

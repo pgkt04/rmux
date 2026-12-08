@@ -88,6 +88,8 @@ pub struct EventLoop {
     fifos: Vec<EventToken>,
     fifo_fds: Vec<RawFd>,
     fifo_ready: Vec<bool>,
+    #[cfg(test)]
+    pub(crate) fail_next_register: bool,
 }
 /// macOS kqueue never posts EV_EOF for a named FIFO whose writers closed
 /// (poll(2) is silent too; osdep-darwin.c:98-107 forces libevent to select
@@ -131,6 +133,8 @@ impl EventLoop {
             fifos: Vec::new(),
             fifo_fds: Vec::new(),
             fifo_ready: Vec::new(),
+            #[cfg(test)]
+            fail_next_register: false,
         })
     }
     pub fn register(
@@ -140,6 +144,10 @@ impl EventLoop {
         write: bool,
         action: LoopAction,
     ) -> io::Result<EventToken> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_next_register) {
+            return Err(io::Error::from_raw_os_error(libc::EBADF));
+        }
         let raw = fd.as_raw_fd();
         if rmux_sys::server::descriptor_is_regular(fd)? {
             return Err(io::Error::new(

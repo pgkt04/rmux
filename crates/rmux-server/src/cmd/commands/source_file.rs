@@ -298,7 +298,6 @@ mod tests {
 
     #[test]
     fn dead_client_cleans_up_source_file_state_and_leases() {
-        use crate::server::event_loop::LoopAction;
         use std::os::unix::net::UnixStream;
         use std::time::Duration;
 
@@ -317,18 +316,9 @@ mod tests {
         assert_eq!(server.clients.get(client).unwrap().source_file_depth, 1);
         assert_eq!(server.files.arena.len(), 1);
 
-        server
-            .clients
-            .get_mut(client)
-            .unwrap()
-            .flags
-            .insert(ClientFlags::DEAD);
-        file::lost_client(&mut server, client);
-        let ready = server.event_loop.poll(Some(Duration::ZERO)).unwrap();
-        for event in ready {
-            if let LoopAction::FileDone(id) = event.action {
-                file::fire_done(&mut server, id);
-            }
+        crate::client::lifecycle::lost(&mut server, client);
+        for event in server.event_loop.poll(Some(Duration::ZERO)).unwrap() {
+            crate::server::run::dispatch(&mut server, event).unwrap();
         }
 
         assert!(server.files.arena.is_empty());
@@ -341,10 +331,15 @@ mod tests {
                 .flags
                 .contains(queue::QueueItemFlags::WAITING)
         );
-        queue::next(&mut server, Some(client));
+        crate::server::run::run_queues(&mut server).unwrap();
         assert!(server.queue.items.is_empty());
         assert_eq!(server.clients.get(client).unwrap().source_file_depth, 0);
-        assert_eq!(server.clients.leases(client), Some(1));
+        assert_eq!(server.clients.leases(client), Some(0));
         assert!(server.cfg.causes.is_empty());
+        for event in server.event_loop.poll(Some(Duration::ZERO)).unwrap() {
+            crate::server::run::dispatch(&mut server, event).unwrap();
+        }
+        assert!(server.clients.get(client).is_none());
+        assert!(server.dead_clients.is_empty());
     }
 }

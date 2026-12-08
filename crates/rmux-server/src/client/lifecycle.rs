@@ -378,6 +378,7 @@ pub fn lost(server: &mut Server, id: ClientId) {
     crate::server::file::lost_client(server, id);
 
     server.client_order.retain(|other| *other != id);
+    server.dead_clients.push_back(id);
     log_debug!("lost client {}", client_label(server, id));
 
     if let Some(window) = server
@@ -495,15 +496,6 @@ pub fn lost(server: &mut Server, id: ClientId) {
     // server_client_unref: drop the connection lease and schedule the
     // deferred free (`server-client.c:447,457-465`).
     let _ = release(server, id);
-    if let Some(c) = server.clients.get_mut(id)
-        && c.free_scheduled.is_none()
-    {
-        c.free_scheduled = Some(
-            server
-                .event_loop
-                .schedule(Duration::ZERO, LoopAction::ClientFree(id)),
-        );
-    }
 
     server_add_accept(server, 0); // may be more file descriptors now
 
@@ -517,16 +509,32 @@ pub fn retain(server: &mut Server, id: ClientId) -> Result<(), ArenaError> {
     server.clients.retain(id)
 }
 
-/// `server_client_unref` (`server-client.c:457-465`) for a lease other than
-/// the connection: drop it. When the slot is already pending removal (the
-/// deferred free ran) and this was the last lease, the client is dropped
-/// here, like the final `free(c)` at `server-client.c:481`.
+/// `server_client_unref` (`server-client.c:457-465`): drop a lease. The
+/// last lease of a dead client schedules the deferred free. When the slot is
+/// already pending removal (the deferred free ran) and this was the last
+/// lease, the client is dropped here, like the final `free(c)` at
+/// `server-client.c:481`.
 pub fn release(server: &mut Server, id: ClientId) -> Result<(), ArenaError> {
     if let Some(client) = server.clients.release(id)? {
         log_debug!("free client {} (0 references)", client_label_from(&client));
         drop(client);
+    } else if server.clients.leases(id) == Some(0) {
+        schedule_free(server, id);
     }
     Ok(())
+}
+
+fn schedule_free(server: &mut Server, id: ClientId) {
+    if let Some(c) = server.clients.get_mut(id)
+        && c.flags.contains(ClientFlags::DEAD)
+        && c.free_scheduled.is_none()
+    {
+        c.free_scheduled = Some(
+            server
+                .event_loop
+                .schedule(Duration::ZERO, LoopAction::ClientFree(id)),
+        );
+    }
 }
 
 /// `%p` of the C logs is the client name in rmux logs (the harness greps
@@ -562,6 +570,7 @@ pub fn free(server: &mut Server, id: ClientId) {
         c.free_scheduled = None;
         c.redraw_scene = None;
     }
+    server.dead_clients.retain(|other| *other != id);
     // cmdq_free (cmd-queue.c) only drops an already drained list.
     server.queue.clients.remove(&id);
     if let Ok(Some(client)) = server.clients.request_remove(id) {

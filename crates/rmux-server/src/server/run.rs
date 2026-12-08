@@ -326,23 +326,7 @@ pub fn server_start(mut startup: Startup) -> io::Result<i32> {
 }
 fn server_turn(server: &mut Server) -> io::Result<bool> {
     server.current_time = wall_time();
-    loop {
-        let mut progress = queue::next(server, None);
-        let clients: Vec<_> = server.client_order.iter().copied().collect();
-        for id in clients {
-            if server
-                .clients
-                .get(id)
-                .is_some_and(|c| c.flags.contains(ClientFlags::IDENTIFIED))
-            {
-                progress = progress.saturating_add(queue::next(server, Some(id)));
-            }
-        }
-        drain_effects(server)?;
-        if progress == 0 {
-            break;
-        }
-    }
+    run_queues(server)?;
     crate::client::tick::tick(server);
     drain_effects(server)?;
     server_update_socket(server);
@@ -366,6 +350,30 @@ fn server_turn(server: &mut Server) -> io::Result<bool> {
     }
     crate::cmd::commands::wait_for::flush(server);
     Ok(server.client_order.is_empty() && !super::job::still_running(server))
+}
+pub(crate) fn run_queues(server: &mut Server) -> io::Result<()> {
+    loop {
+        let mut progress = queue::next(server, None);
+        let clients: Vec<_> = server.client_order.iter().copied().collect();
+        for id in clients {
+            if server
+                .clients
+                .get(id)
+                .is_some_and(|c| c.flags.contains(ClientFlags::IDENTIFIED))
+            {
+                progress = progress.saturating_add(queue::next(server, Some(id)));
+            }
+        }
+        let dead: Vec<_> = server.dead_clients.iter().copied().collect();
+        for id in dead {
+            progress = progress.saturating_add(queue::next(server, Some(id)));
+        }
+        drain_effects(server)?;
+        if progress == 0 {
+            break;
+        }
+    }
+    Ok(())
 }
 pub fn exit_eligible(
     exit_empty: bool,
@@ -467,7 +475,7 @@ fn child_signal(server: &mut Server) -> io::Result<()> {
     }
     Ok(())
 }
-fn dispatch(server: &mut Server, event: LoopReady) -> io::Result<()> {
+pub(crate) fn dispatch(server: &mut Server, event: LoopReady) -> io::Result<()> {
     let LoopReady {
         action,
         readable,

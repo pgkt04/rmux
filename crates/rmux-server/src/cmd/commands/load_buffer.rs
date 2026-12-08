@@ -66,7 +66,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
                 }
             }
             if let Some(client) = clipboard {
-                let _ = server.clients.release(client);
+                let _ = crate::client::lifecycle::release(server, client);
             }
             queue::continue_item(server, item);
         }),
