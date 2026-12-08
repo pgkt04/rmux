@@ -1050,7 +1050,9 @@ fn handle_key0_inner(
     // blocked so they need to be processed immediately rather than queued
     // (server-client.c:1649-1718).
     if !read_only {
-        if message {
+        if message
+            && (ev.key.0 != SpecialKey::MOUSE || !crate::client::mouse::is_mouse_move(&ev.mouse))
+        {
             if message_ignore_keys {
                 return None;
             }
@@ -1785,5 +1787,39 @@ mod tests {
             KeyEvent::new(KeyCode(u64::from(b'a')))
         ));
         assert!(server.panes.get(pane).is_none());
+    }
+
+    #[test]
+    fn mouse_move_does_not_clear_or_drop_for_message() {
+        let mut server = Server::new();
+        let (id, _window, _pane) = attached_client(&mut server);
+        server.clients.get_mut(id).unwrap().message.text = Some(ByteString::from(&b"hello"[..]));
+
+        let mut sgr_move = KeyEvent::new(KeyCode(SpecialKey::MOUSE));
+        sgr_move.mouse.sgr_type = b'M';
+        sgr_move.mouse.sgr_b = 32 | 3;
+        assert!(handle_key(&mut server, id, sgr_move.clone()));
+        assert!(server.clients.get(id).unwrap().message.text.is_some());
+
+        let mut legacy_move = KeyEvent::new(KeyCode(SpecialKey::MOUSE));
+        legacy_move.mouse.sgr_type = b' ';
+        legacy_move.mouse.b = 32 | 3;
+        legacy_move.mouse.lb = 3;
+        assert!(handle_key(&mut server, id, legacy_move));
+        assert!(server.clients.get(id).unwrap().message.text.is_some());
+
+        server.clients.get_mut(id).unwrap().message.ignore_keys = true;
+        assert!(handle_key(&mut server, id, sgr_move));
+        assert!(server.clients.get(id).unwrap().message.text.is_some());
+
+        let mut click = KeyEvent::new(KeyCode(SpecialKey::MOUSE));
+        click.mouse.sgr_type = b' ';
+        click.mouse.b = 0;
+        assert!(!handle_key(&mut server, id, click.clone()));
+        assert!(server.clients.get(id).unwrap().message.text.is_some());
+
+        server.clients.get_mut(id).unwrap().message.ignore_keys = false;
+        assert!(handle_key(&mut server, id, click));
+        assert!(server.clients.get(id).unwrap().message.text.is_none());
     }
 }

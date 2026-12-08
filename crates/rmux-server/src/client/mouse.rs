@@ -229,6 +229,16 @@ pub struct MouseTyping {
     pub cancel_click_timer: bool,
 }
 
+pub fn is_mouse_move(m: &MouseEvent) -> bool {
+    if m.sgr_type != b' ' {
+        let sgr_b = MouseButtonBits(m.sgr_b);
+        return sgr_b.is_drag() && sgr_b.is_release();
+    }
+    let b = MouseButtonBits(m.b);
+    let lb = MouseButtonBits(m.lb);
+    b.is_drag() && b.is_release() && lb.is_release()
+}
+
 /// Step 1 of `server_client_check_mouse` (`server-client.c:772-836`) as a
 /// pure function over the client flags, the drag state and the event.
 pub fn classify(
@@ -238,8 +248,6 @@ pub fn classify(
     key: KeyCode,
 ) -> MouseTyping {
     let b = MouseButtonBits(m.b);
-    let sgr_b = MouseButtonBits(m.sgr_b);
-    let lb = MouseButtonBits(m.lb);
     let mut out = MouseTyping {
         kind: MouseType::Down,
         x: m.x,
@@ -253,9 +261,7 @@ pub fn classify(
         out.kind = MouseType::Double;
         out.ignore = true;
         log_debug!("double-click at {},{}", out.x, out.y);
-    } else if (m.sgr_type != b' ' && sgr_b.is_drag() && sgr_b.is_release())
-        || (m.sgr_type == b' ' && b.is_drag() && b.is_release() && lb.is_release())
-    {
+    } else if is_mouse_move(m) {
         out.kind = MouseType::Move;
         out.b = 0;
         log_debug!("move at {},{}", out.x, out.y);
