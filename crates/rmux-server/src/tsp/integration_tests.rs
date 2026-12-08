@@ -3493,6 +3493,40 @@ fn queue_undrawn_frames(
     );
 }
 
+#[test]
+fn a_viewer_keeps_as_many_frames_in_flight_as_it_offers_up_to_eight() {
+    for (offered, window) in [(2u64, 2u64), (8, 8), (16, 8)] {
+        let mut hello = blobstore_hello();
+        hello["credits"] = offered.into();
+        let (mut server, pane, mut terminal) = stock_native_with_hello(hello);
+        let output = std::mem::take(&mut server.panes.get_mut(pane).unwrap().output);
+        let told: Vec<Value> = Framing::default()
+            .feed(&output)
+            .into_iter()
+            .filter_map(|packet| match packet {
+                Packet::Message(b'r', body) if body["r"] == "hello" => {
+                    Some(body["credits"].clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, vec![json!(window)], "offered {offered}");
+
+        queue_undrawn_frames(&mut server, &mut terminal, pane, 2, window);
+        transcript_frame(&mut server, pane, 2 + window, "past the window");
+        terminal.pump(&mut server);
+        assert_eq!(terminal.frames.len(), window as usize, "offered {offered}");
+        terminal.draw(&mut server);
+        terminal.pump(&mut server);
+        terminal.draw(&mut server);
+        assert_eq!(
+            terminal.text("transcript"),
+            "past the window",
+            "offered {offered}"
+        );
+    }
+}
+
 /// rsttyd `#replaceInline` parks the previous surface only when it is
 /// suspended; a `["suspend"]` that waits for credit must not be overtaken by
 /// the next window's `o` or `["resume"]`. Either B's suspend reaches the host
