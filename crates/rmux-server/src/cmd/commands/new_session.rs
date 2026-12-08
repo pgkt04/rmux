@@ -108,9 +108,10 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
     let groupwith = target.s;
     let mut group = None;
     let prefix = if let Some(group_name) = args.get(b't') {
-        group = groupwith
-            .and_then(|s| model::session::session_group_contains(server, s))
-            .or_else(|| model::session::session_group_find(server, group_name));
+        group = match groupwith {
+            Some(s) => model::session::session_group_contains(server, s),
+            None => model::session::session_group_find(server, group_name),
+        };
         if let Some(group) = group {
             server.groups.get(group).map(|g| g.name.clone())
         } else if let Some(session) = groupwith {
@@ -296,10 +297,26 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
         }
     };
     if let Some(prefix) = prefix {
-        let group = group.unwrap_or_else(|| model::session::session_group_new(server, &prefix));
-        if let Some(groupwith) = groupwith {
-            model::session::session_group_add(server, group, groupwith);
-        }
+        let group = match (group, groupwith) {
+            (Some(group), _) => group,
+            (None, None) => model::session::session_group_new(server, &prefix),
+            (None, Some(groupwith)) => {
+                let base = server
+                    .sessions
+                    .get(groupwith)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_default();
+                let mut name = base.clone();
+                let mut idx = 1u32;
+                while model::session::session_group_find(server, &name).is_some() {
+                    name = [base.as_slice(), format!("-{idx}").as_bytes()].concat();
+                    idx = idx.wrapping_add(1);
+                }
+                let group = model::session::session_group_new(server, &name);
+                model::session::session_group_add(server, group, groupwith);
+                group
+            }
+        };
         model::session::session_group_add(server, group, session);
         model::session::session_group_synchronize_to(server, session);
     }
@@ -382,4 +399,56 @@ fn wl_id(server: &Server, session: crate::ids::SessionId, index: i32) -> crate::
         .windows
         .get(&index)
         .expect("new window")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cmd::commands::break_pane::tests::{command, create_session, create_window, item};
+    use crate::cmd::metadata;
+
+    #[test]
+    fn new_session_group_does_not_reuse_existing_group_name() {
+        let mut server = Server::default();
+        let global_s = server.options.global_s;
+        let mut store = std::mem::take(&mut server.options);
+        store.set_string(global_s, b"default-command", false, b"true", &mut server);
+        server.options = store;
+
+        let old0 = create_session(&mut server, b"old0");
+        let _ = create_window(&mut server, old0, 0);
+        let existing = model::session::session_group_new(&mut server, b"work");
+        model::session::session_group_add(&mut server, existing, old0);
+
+        let old1 = create_session(&mut server, b"old1");
+        let _ = create_window(&mut server, old1, 0);
+        let existing1 = model::session::session_group_new(&mut server, b"work-1");
+        model::session::session_group_add(&mut server, existing1, old1);
+
+        let fresh = create_session(&mut server, b"work");
+        let (fresh_w, _, _) = create_window(&mut server, fresh, 0);
+
+        let target = CmdFindState {
+            s: Some(fresh),
+            ..CmdFindState::default()
+        };
+        let qi = item(&mut server, CmdFindState::default(), target);
+        let cmd = command(
+            &metadata::CMD_NEW_SESSION,
+            &[(b'd', None), (b's', Some(b"peer")), (b't', Some(b"work"))],
+        );
+        assert_eq!(execute(&mut server, &cmd, qi), CmdReturn::Normal);
+
+        let peer = model::session::session_find(&server, b"peer").unwrap();
+        let fresh_group = model::session::session_group_contains(&server, fresh).unwrap();
+        let peer_group = model::session::session_group_contains(&server, peer).unwrap();
+        assert_eq!(fresh_group, peer_group);
+        assert_ne!(fresh_group, existing);
+        assert_ne!(fresh_group, existing1);
+        assert_eq!(server.groups.get(fresh_group).unwrap().name, b"work-2");
+        assert_eq!(server.groups.get(existing).unwrap().sessions, vec![old0]);
+        assert_eq!(server.groups.get(existing1).unwrap().sessions, vec![old1]);
+        let peer_wl = server.sessions.get(peer).unwrap().current.unwrap();
+        assert_eq!(server.winlinks.get(peer_wl).unwrap().window, fresh_w);
+    }
 }
