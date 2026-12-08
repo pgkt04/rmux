@@ -692,10 +692,10 @@ fn step_try_again(server: &mut Server, run: &mut KeyRun) -> KeyStep {
 
 /// `forward_key:` (`server-client.c:1564-1571`).
 fn step_forward(server: &mut Server, run: &mut KeyRun) -> KeyStep {
-    if handle_dead_key(server, run.wp, run.key) {
+    if client_flags(server, run.id).intersects(ClientFlags::READONLY) {
         return KeyStep::Done;
     }
-    if client_flags(server, run.id).intersects(ClientFlags::READONLY) {
+    if handle_dead_key(server, run.wp, run.key) {
         return KeyStep::Done;
     }
     if let Some(wp) = run.wp {
@@ -1701,5 +1701,89 @@ mod tests {
             (10, 20, -1, 1)
         );
         assert!(m.valid && m.session.is_none());
+    }
+
+    fn attached_client(server: &mut Server) -> (ClientId, WindowId, PaneId) {
+        let options = server.options.create(Some(server.options.global_s));
+        let session = crate::model::session::session_create(
+            server,
+            crate::model::session::SessionCreate {
+                prefix: None,
+                name: Some(b"s".to_vec()),
+                cwd: b"/".to_vec(),
+                environment: crate::options::environment::Environment::default(),
+                options,
+                termios: None,
+            },
+        );
+        let window = crate::model::window::window_create(server, 40, 8, 0, 0).unwrap();
+        let pane = crate::model::window::window_add_pane(
+            server,
+            window,
+            None,
+            0,
+            crate::model::spawn::SpawnFlags::default(),
+        )
+        .unwrap();
+        crate::model::window::window_set_active_pane(server, window, pane, false).unwrap();
+        let link = crate::model::session::session_attach(server, session, window, 0).unwrap();
+        crate::model::session::session_set_current(server, session, Some(link));
+
+        let mut c = Client::new(None, (100, 0));
+        c.session = Some(session);
+        c.flags = ClientFlags::ATTACHED;
+        let id = server.clients.insert(c).unwrap();
+        server.clients.retain(id).unwrap();
+        server.client_order.push_back(id);
+        (id, window, pane)
+    }
+
+    #[test]
+    fn readonly_client_cannot_close_dead_pane() {
+        let mut server = Server::new();
+        let (id, _window, pane) = attached_client(&mut server);
+        server
+            .clients
+            .get_mut(id)
+            .unwrap()
+            .flags
+            .insert(ClientFlags::READONLY);
+
+        let pane_options = server.panes.get(pane).unwrap().options;
+        server
+            .options
+            .set_number_value(pane_options, b"remain-on-exit", 3);
+        server
+            .panes
+            .get_mut(pane)
+            .unwrap()
+            .flags
+            .insert(PaneFlags::EXITED | PaneFlags::STATUSREADY);
+
+        assert!(handle_key(
+            &mut server,
+            id,
+            KeyEvent::new(KeyCode(u64::from(b'a')))
+        ));
+        while queue::next(&mut server, Some(id)) != 0 {}
+
+        assert!(server.panes.get(pane).is_some());
+        assert_eq!(
+            server.options.get_number(pane_options, b"remain-on-exit"),
+            3
+        );
+
+        server
+            .clients
+            .get_mut(id)
+            .unwrap()
+            .flags
+            .remove(ClientFlags::READONLY);
+        assert!(!handle_key(
+            &mut server,
+            id,
+            KeyEvent::new(KeyCode(u64::from(b'a')))
+        ));
+        assert!(server.panes.get(pane).is_none());
     }
 }
