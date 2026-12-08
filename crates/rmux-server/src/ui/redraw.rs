@@ -569,8 +569,8 @@ fn redraw_mark_border_cell(
     wy: i32,
     wp: PaneId,
     g: &PaneGeom,
-    top_owner: bool,
-    bottom_owner: bool,
+    mut top_owner: bool,
+    mut bottom_owner: bool,
     mut mask: u8,
     pane_lines: PaneLines,
     floating: bool,
@@ -607,6 +607,19 @@ fn redraw_mark_border_cell(
     else {
         return;
     };
+    let mut side_owner = mask & (REDRAW_BORDER_U | REDRAW_BORDER_D) != 0;
+    if !floating
+        && matches!(
+            mask,
+            REDRAW_BORDER_L | REDRAW_BORDER_R | REDRAW_BORDER_U | REDRAW_BORDER_D
+        )
+    {
+        let pane_above = wy >= g.yoff + g.sy as i32;
+        let pane_left = wx >= g.xoff + g.sx as i32;
+        top_owner = pane_above && pane_left;
+        bottom_owner = !pane_above && !pane_left;
+        side_owner = pane_above != pane_left;
+    }
     if top_owner {
         *top = Some(wp);
         *top_lines = pane_lines;
@@ -615,7 +628,7 @@ fn redraw_mark_border_cell(
         *bottom = Some(wp);
         *bottom_lines = pane_lines;
     }
-    if mask & (REDRAW_BORDER_U | REDRAW_BORDER_D) != 0 {
+    if side_owner {
         if wx < g.xoff {
             *right = Some(wp);
             *right_lines = pane_lines;
@@ -2630,5 +2643,192 @@ mod tests {
             RedrawOps::ALL.to_string(),
             "status pane border pane-status scrollbar menu all"
         );
+    }
+
+    fn mark_tiled_pane_borders_for_test(bctx: &mut RedrawBuildCtx, wp: PaneId, g: &PaneGeom) {
+        let left = g.xoff - 1;
+        let right = g.xoff + g.sx as i32;
+        let top = g.yoff - 1;
+        let bottom = g.yoff + g.sy as i32;
+        let wsx = bctx.wsx as i32;
+        let wsy = bctx.wsy as i32;
+
+        if top >= 0 {
+            for wx in left..=right {
+                let mut mask = 0;
+                if wx > left {
+                    mask |= REDRAW_BORDER_L;
+                }
+                if wx < right {
+                    mask |= REDRAW_BORDER_R;
+                }
+                redraw_mark_border_cell(
+                    bctx,
+                    wx,
+                    top,
+                    wp,
+                    g,
+                    false,
+                    true,
+                    mask,
+                    PaneLines::Single,
+                    false,
+                );
+            }
+        }
+        if bottom <= wsy {
+            for wx in left..=right {
+                let mut mask = 0;
+                if wx > left {
+                    mask |= REDRAW_BORDER_L;
+                }
+                if wx < right {
+                    mask |= REDRAW_BORDER_R;
+                }
+                redraw_mark_border_cell(
+                    bctx,
+                    wx,
+                    bottom,
+                    wp,
+                    g,
+                    true,
+                    false,
+                    mask,
+                    PaneLines::Single,
+                    false,
+                );
+            }
+        }
+        if left >= 0 {
+            for wy in top..=bottom {
+                let mut mask = 0;
+                if wy > top {
+                    mask |= REDRAW_BORDER_U;
+                }
+                if wy < bottom {
+                    mask |= REDRAW_BORDER_D;
+                }
+                redraw_mark_border_cell(
+                    bctx,
+                    left,
+                    wy,
+                    wp,
+                    g,
+                    false,
+                    false,
+                    mask,
+                    PaneLines::Single,
+                    false,
+                );
+            }
+        }
+        if right <= wsx {
+            for wy in top..=bottom {
+                let mut mask = 0;
+                if wy > top {
+                    mask |= REDRAW_BORDER_U;
+                }
+                if wy < bottom {
+                    mask |= REDRAW_BORDER_D;
+                }
+                redraw_mark_border_cell(
+                    bctx,
+                    right,
+                    wy,
+                    wp,
+                    g,
+                    false,
+                    false,
+                    mask,
+                    PaneLines::Single,
+                    false,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shared_corner_keeps_all_four_tiled_panes_in_any_order() {
+        let tl = (
+            crate::ids::ArenaId::from_parts(1, 1),
+            PaneGeom {
+                xoff: 0,
+                yoff: 0,
+                sx: 10,
+                sy: 5,
+                floating: false,
+            },
+        );
+        let tr = (
+            crate::ids::ArenaId::from_parts(2, 1),
+            PaneGeom {
+                xoff: 11,
+                yoff: 0,
+                sx: 10,
+                sy: 5,
+                floating: false,
+            },
+        );
+        let bl = (
+            crate::ids::ArenaId::from_parts(3, 1),
+            PaneGeom {
+                xoff: 0,
+                yoff: 6,
+                sx: 10,
+                sy: 5,
+                floating: false,
+            },
+        );
+        let br = (
+            crate::ids::ArenaId::from_parts(4, 1),
+            PaneGeom {
+                xoff: 11,
+                yoff: 6,
+                sx: 10,
+                sy: 5,
+                floating: false,
+            },
+        );
+
+        for order in [
+            [&tl, &tr, &bl, &br],
+            [&br, &bl, &tr, &tl],
+            [&tr, &br, &tl, &bl],
+        ] {
+            let mut bctx = RedrawBuildCtx {
+                w: crate::ids::ArenaId::from_parts(1, 1),
+                wsx: 21,
+                wsy: 11,
+                ox: 0,
+                oy: 0,
+                sx: 21,
+                sy: 11,
+                ind: PaneBorderIndicator::Colour,
+                cells: vec![RedrawSpanData::Empty; 21 * 11],
+            };
+            for (wp, g) in order {
+                mark_tiled_pane_borders_for_test(&mut bctx, *wp, g);
+            }
+            let corner = *bctx.cell_ref(10, 5);
+            let RedrawSpanData::Border {
+                top,
+                bottom,
+                left,
+                right,
+                cell_type,
+                ..
+            } = corner
+            else {
+                panic!("expected border at shared corner, got {corner:?}");
+            };
+            assert_eq!(cell_type, BorderCell::Lrud);
+            assert_eq!(
+                (top, right, bottom, left),
+                (Some(tl.0), Some(tr.0), Some(br.0), Some(bl.0))
+            );
+            for (wp, _) in order {
+                assert!(corner.has_pane(*wp));
+            }
+        }
     }
 }
