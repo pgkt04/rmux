@@ -700,7 +700,7 @@ fn scroll_position(data: &mut CopyModeData, x: u32, y: u32) -> bool {
     if y >= top && y < top + gd.sy() {
         data.cy = y - top;
     } else {
-        let gap = gd.sy() / 4;
+        let gap = (gd.sy() / 4).max(1);
         let offset = if y < gd.sy() {
             data.cy = y;
             0
@@ -1269,6 +1269,15 @@ mod tests {
         move_right(d.backing.screen(), &mut x, &mut y, true);
         assert_eq!((x, y), (0, 0));
         assert!(term_grid(b"\x02").is_none());
+    }
+
+    #[test]
+    fn scroll_gap_keeps_the_match_in_a_short_pane() {
+        let mut d = data(10, 3, 24);
+        assert!(scroll_position(&mut d, 0, 15));
+        assert_eq!((d.cy, d.oy), (2, 11));
+        assert!(scroll_position(&mut d, 0, 26));
+        assert_eq!((d.cy, d.oy), (2, 0));
     }
 
     #[test]
