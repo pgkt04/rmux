@@ -1887,6 +1887,34 @@ mod tests {
     }
 
     #[test]
+    fn status_mouse_move_is_not_sent_to_active_pane() {
+        let mut server = Server::new();
+        let (id, _window, pane) = attached_client(&mut server);
+        let session = server.clients.get(id).unwrap().session.unwrap();
+        let session_options = server.sessions.get(session).unwrap().options;
+        server
+            .options
+            .set_number_value(session_options, b"mouse", 1);
+        server.sessions.get_mut(session).unwrap().statusat = 0;
+        let (master, _child) = std::os::unix::net::UnixStream::pair().unwrap();
+        {
+            let p = server.panes.get_mut(pane).unwrap();
+            p.fd = Some(master.into());
+            p.base.mode.insert(
+                rmux_emu::screen::ScreenMode::MOUSE_ALL | rmux_emu::screen::ScreenMode::MOUSE_SGR,
+            );
+        }
+
+        let mut status_move = KeyEvent::new(KeyCode(SpecialKey::MOUSE));
+        status_move.mouse.sgr_type = b'M';
+        status_move.mouse.sgr_b = 32 | 3;
+        status_move.mouse.b = 32 | 3;
+        assert!(handle_key(&mut server, id, status_move));
+        while queue::next(&mut server, Some(id)) != 0 {}
+        assert!(server.panes.get(pane).unwrap().output.is_empty());
+    }
+
+    #[test]
     fn modal_pane_processes_mouse_input_immediately() {
         let mut server = Server::new();
         let (id, window, base_pane) = attached_client(&mut server);
