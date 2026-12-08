@@ -596,12 +596,7 @@ pub fn redraw_selection(server: &mut Server, mode: ModeId, old_y: u32) {
         return;
     };
     let start = old_y.min(data.cy);
-    let mut end = old_y.max(data.cy);
-    if data.selection.selflag == SelectionMode::Word
-        && end < data.backing.screen().grid.sy() + data.oy - 1
-    {
-        end += 1
-    }
+    let end = old_y.max(data.cy);
     redraw_lines(server, mode, start, end - start + 1);
 }
 
@@ -1324,7 +1319,7 @@ mod tests {
     }
 
     #[test]
-    fn word_selection_redraw_includes_following_row_and_gutter_sets_damage_flags() {
+    fn selection_redraw_stays_within_cursor_range_and_gutter_sets_damage_flags() {
         let (mut server, mode) = fixture(12, 4);
         let data = state::data_mut(&mut server, mode).unwrap();
         data.cy = 1;
@@ -1336,7 +1331,7 @@ mod tests {
         redraw_selection(&mut server, mode, 0);
         assert_eq!(
             &row(state::screen(&server, mode).unwrap(), 2)[..8],
-            b"next row"
+            b"        "
         );
         set_line_numbers1(&mut server, mode, true, true);
         server
