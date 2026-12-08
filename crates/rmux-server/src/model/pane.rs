@@ -238,6 +238,7 @@ pub trait PanePromptEngine {
         ctx: &mut rmux_emu::screen::write::ScreenWriteCtx<'_>,
         pdd: &mut crate::ui::prompt::PromptDrawData<'_>,
     );
+    fn set_cursor(&self, _screen: &mut Screen) {}
     fn free(self: Box<Self>, server: &mut Server);
 }
 pub struct PanePrompt {

@@ -137,7 +137,7 @@ use crate::ui::styles;
 use rmux_emu::cell::{DEFAULT_CELL, GridAttributes, GridCell};
 use rmux_emu::colour::Colour;
 use rmux_emu::screen::write::ScreenWriteCtx;
-use rmux_emu::screen::{ScreenCursorStyle, ScreenMode};
+use rmux_emu::screen::{Screen, ScreenCursorStyle, ScreenMode};
 use rmux_emu::style::{Style, StyleAlign};
 use rmux_util::bytes::ByteString;
 use rmux_util::key::{KeyCode, KeyFlags, KeyMasks, KeyModifiers, ModeKeys, SpecialKey};
@@ -771,6 +771,18 @@ pub fn prompt_draw(pr: &Prompt, srv: &mut Server, ax: u32, aw: u32) -> PromptDra
     }
 }
 
+pub fn prompt_set_cursor(pr: &Prompt, s: &mut Screen) {
+    if pr.flags.contains(PromptFlags::COMMANDMODE) {
+        s.default_cstyle = pr.command_cstyle;
+        s.default_mode = pr.command_cmode;
+        s.default_ccolour = pr.command_ccolour;
+    } else {
+        s.default_cstyle = pr.cstyle;
+        s.default_mode = pr.cmode;
+        s.default_ccolour = pr.ccolour;
+    }
+}
+
 impl PromptDrawPlan {
     pub fn layout(&self) -> PromptLayout {
         self.layout
@@ -778,18 +790,7 @@ impl PromptDrawPlan {
 
     /// Draw the prompt (the second half of C prompt_draw).
     pub fn render(&self, pr: &Prompt, ctx: &mut ScreenWriteCtx<'_>, pd: &mut PromptDrawData<'_>) {
-        {
-            let s = &mut *ctx.screen;
-            if pr.flags.contains(PromptFlags::COMMANDMODE) {
-                s.default_cstyle = pr.command_cstyle;
-                s.default_mode = pr.command_cmode;
-                s.default_ccolour = pr.command_ccolour;
-            } else {
-                s.default_cstyle = pr.cstyle;
-                s.default_mode = pr.cmode;
-                s.default_ccolour = pr.ccolour;
-            }
-        }
+        prompt_set_cursor(pr, ctx.screen);
         let ax = pd.area_x;
         let aw = pd.area_width;
         let py = pd.prompt_line;
@@ -2047,6 +2048,9 @@ impl PanePromptEngine for PanePromptAdapter {
     ) {
         let plan = prompt_draw(&self.prompt, server, pdd.area_x, pdd.area_width);
         plan.render(&self.prompt, ctx, pdd);
+    }
+    fn set_cursor(&self, screen: &mut Screen) {
+        prompt_set_cursor(&self.prompt, screen);
     }
     fn free(mut self: Box<Self>, server: &mut Server) {
         if let Some(mut host) = self.prompt.host.take() {

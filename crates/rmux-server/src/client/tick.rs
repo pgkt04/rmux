@@ -36,7 +36,7 @@ use crate::ui::redraw::{
 use crate::ui::scrollbar::{PaneScrollbarPolicy, PaneScrollbarPosition};
 use crate::ui::status::{status_at_line, status_line_size, status_prompt_cursor};
 use crate::ui::visible::{VisibleRanges, window_position_is_visible, window_visible_ranges};
-use rmux_emu::screen::{Screen, ScreenMode};
+use rmux_emu::screen::{Screen, ScreenMode, ScreenResetPolicy};
 use rmux_tty::tty::TtyFlags;
 use rmux_util::log_debug;
 use std::collections::VecDeque;
@@ -313,6 +313,7 @@ enum ModeScreen {
     Menu(WindowId),
     Pane(PaneId),
     Status,
+    Prompt,
     None,
 }
 
@@ -439,6 +440,7 @@ pub fn reset_state(server: &mut Server, c: ClientId) {
 
     // Move cursor to pane cursor and offset.
     let mut prompt = false;
+    let mut prompt_screen = None;
     let mut pane_mode = ScreenMode(0);
     let has_menu = matches!(source, ModeScreen::Menu(_));
     if has_prompt {
@@ -459,6 +461,17 @@ pub fn reset_state(server: &mut Server, c: ClientId) {
             prompt = true;
         } else {
             (prompt, mode, cx, cy) = prompt_cursor(server, c, wp, mode, cx, cy);
+            if prompt {
+                let mut registry = rmux_emu::hyperlinks::HyperlinkRegistry::new();
+                let mut s = Screen::new(1, 1, 0, ScreenResetPolicy::default(), &mut registry)
+                    .expect("prompt cursor screen");
+                if let Some(p) = server.panes.get(wp).and_then(|p| p.prompt.as_ref()) {
+                    p.engine.set_cursor(&mut s);
+                }
+                prompt_screen = Some(s);
+                source = ModeScreen::Prompt;
+                mode.remove(ScreenMode::CURSOR_BLINKING_SET);
+            }
         }
         if !prompt {
             let mut cursor = false;
@@ -593,6 +606,7 @@ pub fn reset_state(server: &mut Server, c: ClientId) {
             .map(menu_screen),
         ModeScreen::Pane(wp) => panes.get(wp).map(|p| p.screen()),
         ModeScreen::Status => Some(status.active()),
+        ModeScreen::Prompt => prompt_screen.as_ref(),
         ModeScreen::None => None,
     };
     tty.update_mode(tparm, mode, screen);
@@ -1038,5 +1052,157 @@ mod tests {
     fn resize_timer_key_uses_arena_parts() {
         let pane = PaneId::from_parts(7, 2);
         assert_eq!(pane_resize_timer_key(pane), b"pane-resize-7.2".to_vec());
+    }
+
+    fn flush_tty(server: &mut Server, c: ClientId, master: &std::os::fd::OwnedFd) -> String {
+        use std::os::fd::AsFd;
+        if let Some(tty) = server.clients.get_mut(c).and_then(|c| c.tty.as_mut()) {
+            while tty.wants_write() {
+                tty.on_writable().unwrap();
+            }
+        }
+        rmux_sys::fd::set_blocking(master.as_fd(), false);
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut quiet = std::time::Instant::now();
+        while std::time::Instant::now() < deadline {
+            match rmux_sys::fd::read(master.as_fd(), &mut buf) {
+                Ok(n) if n > 0 => {
+                    out.extend_from_slice(&buf[..n]);
+                    quiet = std::time::Instant::now();
+                }
+                _ if quiet.elapsed() >= std::time::Duration::from_millis(30) => break,
+                _ => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn pane_prompt_fixture() -> (Server, ClientId, SessionId, PaneId, std::os::fd::OwnedFd) {
+        use crate::model::session::{
+            SessionCreate, session_attach, session_create, session_set_current,
+        };
+        use crate::model::spawn::SpawnFlags;
+        use crate::model::window::{window_add_pane, window_create, window_set_active_pane};
+        use crate::options::environment::Environment;
+        use rmux_tty::term::terminfo::CapList;
+        use rmux_tty::tty::{Tty, TtyHostInfo, TtyOptions};
+        use rmux_util::bytes::ByteString;
+        use std::os::fd::AsFd;
+
+        let mut server = Server::new();
+        let s_opts = server.options.create(Some(server.options.global_s));
+        let session = session_create(
+            &mut server,
+            SessionCreate {
+                prefix: None,
+                name: Some(b"s0".to_vec()),
+                cwd: b"/tmp".to_vec(),
+                environment: Environment::default(),
+                options: s_opts,
+                termios: None,
+            },
+        );
+        let window = window_create(&mut server, 80, 23, 0, 0).unwrap();
+        let wp = window_add_pane(&mut server, window, None, 0, SpawnFlags::default()).unwrap();
+        window_set_active_pane(&mut server, window, wp, false).unwrap();
+        let wl = session_attach(&mut server, session, window, 0).unwrap();
+        session_set_current(&mut server, session, Some(wl));
+
+        let (master, slave, _) = rmux_sys::pty::openpty().unwrap();
+        let tio = rmux_sys::TermiosState::get(slave.as_fd()).unwrap();
+        let mut tty = Tty::new(slave, tio, TtyHostInfo::default());
+        tty.set_size(80, 24, 8, 16);
+        let caps: CapList = [
+            "am=1",
+            "clear=C",
+            "cup=<p%p1%d,%p2%d>",
+            "csr=<r%p1%d,%p2%d>",
+            "cnorm=N",
+            "civis=I",
+            "cvvis=V",
+            "sgr0=Z",
+            "Ss=<s%p1%d>",
+            "Se=E",
+            "Cr=c",
+            "Cs=<c%p1%s>",
+        ]
+        .iter()
+        .map(|s| ByteString::from(*s))
+        .collect();
+        tty.open(
+            &mut server.tparm,
+            b"fixture",
+            &caps,
+            &TtyOptions::default(),
+            None,
+        )
+        .unwrap();
+        tty.set_window_offset(false, 0, 0, 80, 23);
+
+        let mut client = Client::new(None, (0, 0));
+        client.session = Some(session);
+        client.tty = Some(tty);
+        let c = server.clients.insert(client).unwrap();
+        flush_tty(&mut server, c, &master);
+        (server, c, session, wp, master)
+    }
+
+    #[test]
+    fn pane_prompt_reset_state_uses_prompt_cursor_colour_and_style() {
+        use crate::model::pane::pane_prompt_key;
+        use crate::ui::prompt::{PromptFlags, PromptType, pane_prompt_set};
+        use rmux_emu::colour::Colour;
+        use rmux_emu::screen::ScreenCursorStyle;
+        use rmux_util::key::KeyCode;
+
+        let (mut server, c, session, wp, master) = pane_prompt_fixture();
+        let oo = server.sessions.get(session).unwrap().options;
+        let mut store = std::mem::take(&mut server.options);
+        store.set_string(oo, b"prompt-cursor-colour", false, b"#123456", &mut server);
+        store.set_number_value(oo, b"prompt-cursor-style", 6);
+        store.set_string(
+            oo,
+            b"prompt-command-cursor-colour",
+            false,
+            b"#654321",
+            &mut server,
+        );
+        store.set_number_value(oo, b"prompt-command-cursor-style", 3);
+        store.set_number_value(oo, b"status-keys", 1);
+        server.options = store;
+
+        {
+            let p = server.panes.get_mut(wp).unwrap();
+            p.base.ccolour = Colour::rgb(0xaa, 0xbb, 0xcc);
+            p.base.cstyle = ScreenCursorStyle::Block;
+            p.base
+                .mode
+                .insert(ScreenMode::CURSOR_BLINKING | ScreenMode::CURSOR_BLINKING_SET);
+        }
+
+        pane_prompt_set(
+            &mut server,
+            wp,
+            c,
+            None,
+            b"/",
+            Some(b"abc"),
+            None,
+            PromptFlags::default(),
+            PromptType::Search,
+        );
+
+        reset_state(&mut server, c);
+        let out = flush_tty(&mut server, c, &master);
+        assert!(out.contains("<crgb:12/34/56>"), "got {out:?}");
+        assert!(out.contains("<s6>"), "got {out:?}");
+
+        pane_prompt_key(&mut server, wp, c, KeyCode(0x1b), None, false).unwrap();
+        reset_state(&mut server, c);
+        let out = flush_tty(&mut server, c, &master);
+        assert!(out.contains("<crgb:65/43/21>"), "got {out:?}");
+        assert!(out.contains("<s3>"), "got {out:?}");
     }
 }
