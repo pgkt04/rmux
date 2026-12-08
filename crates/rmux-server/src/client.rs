@@ -106,6 +106,7 @@ impl ClientFlags {
     pub const WRITE_ACK: Self = Self(274877906944);
     pub const NO_DETACH_ON_DESTROY: Self = Self(549755813888);
     pub const CONTROL_DISCARD: Self = Self(1099511627776);
+    pub const NO_TSP: Self = Self(4611686018427387904);
     pub const ALLREDRAWFLAGS: Self = Self(553649176);
     pub const UNATTACHEDFLAGS: Self = Self(580);
     pub const NODETACHFLAGS: Self = Self(516);

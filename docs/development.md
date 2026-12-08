@@ -309,7 +309,10 @@ that configured default. Mouse defaults to on on both platforms, as in
 environments. Generated pane identity uses `RMUX` and `RMUX_PANE`. The P12 TSP
 broker starts enabled; `RMUX_TSP_BROKER=0` in the server process disables it
 for that process, and there is no live option to change it afterward. An
-explicit `refresh-client` still re-probes. Pane programs
+explicit `refresh-client` still re-probes. A client with the rmux-only client
+flag `no-tsp` (`attach-session -f`, `new-session -f`, `refresh-client -f`) is
+never probed and reports `client_tsp` `no`; setting the flag closes its
+projections, and clearing it probes again. Pane programs
 receive `TERM_PROGRAM=rmux`, the actual rmux package version in
 `TERM_PROGRAM_VERSION`, and `RMUX_TSP=1` only while the broker is enabled at
 spawn; configured `TERM` is preserved. While the broker is enabled, a pane

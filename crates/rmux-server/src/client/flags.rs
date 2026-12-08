@@ -115,6 +115,8 @@ fn apply_flags(c: &mut Client, spec: &[u8]) -> bool {
             flag = ClientFlags::IGNORESIZE;
         } else if next == b"no-detach-on-destroy" {
             flag = ClientFlags::NO_DETACH_ON_DESTROY;
+        } else if next == b"no-tsp" {
+            flag = ClientFlags::NO_TSP;
         }
         if flag.bits() == 0 {
             continue;
@@ -146,10 +148,14 @@ pub fn set_flags(server: &mut Server, id: ClientId, spec: &[u8]) {
     let Some(c) = server.clients.get_mut(id) else {
         return;
     };
+    let no_tsp = c.flags.contains(ClientFlags::NO_TSP);
     let reset_offsets = apply_flags(c, spec);
     let (flags, peer) = (c.flags, c.peer);
     if reset_offsets {
         crate::control::reset_offsets(server, id);
+    }
+    if flags.contains(ClientFlags::NO_TSP) != no_tsp {
+        crate::tsp::broker::refresh_client(server, id);
     }
     if let Some(peer) = peer {
         let _ = proc_send(
@@ -197,6 +203,7 @@ fn format_flags(c: &Client) -> String {
         (ClientFlags::READONLY, "read-only"),
         (ClientFlags::SUSPENDED, "suspended"),
         (ClientFlags::UTF8, "UTF-8"),
+        (ClientFlags::NO_TSP, "no-tsp"),
     ] {
         if c.flags.intersects(flag) {
             s.push_str(name);
@@ -231,12 +238,13 @@ mod tests {
                 | ClientFlags::CONTROL
                 | ClientFlags::FOCUSED
                 | ClientFlags::ATTACHED
-                | ClientFlags::SUSPENDED,
+                | ClientFlags::SUSPENDED
+                | ClientFlags::NO_TSP,
         );
         c.pause_age = 3000;
         assert_eq!(
             format_flags(&c),
-            "attached,focused,control-mode,ignore-size,no-detach-on-destroy,no-output,wait-exit,new-layouts,pause-after=3,read-only,suspended,UTF-8"
+            "attached,focused,control-mode,ignore-size,no-detach-on-destroy,no-output,wait-exit,new-layouts,pause-after=3,read-only,suspended,UTF-8,no-tsp"
         );
         assert_eq!(format_flags(&client(ClientFlags::default())), "");
         assert_eq!(format_flags(&client(ClientFlags::FOCUSED)), "focused");
@@ -245,15 +253,20 @@ mod tests {
     #[test]
     fn set_flags_parses_tokens_and_negation() {
         let mut c = client(ClientFlags::FOCUSED);
-        apply_flags(&mut c, b"read-only,ignore-size,no-detach-on-destroy,bogus");
-        assert!(c.flags.contains(
-            ClientFlags::READONLY | ClientFlags::IGNORESIZE | ClientFlags::NO_DETACH_ON_DESTROY
-        ));
-        apply_flags(&mut c, b"!ignore-size,!no-detach-on-destroy,!bogus");
-        assert!(
-            !c.flags
-                .intersects(ClientFlags::IGNORESIZE | ClientFlags::NO_DETACH_ON_DESTROY)
+        apply_flags(
+            &mut c,
+            b"read-only,ignore-size,no-detach-on-destroy,no-tsp,bogus",
         );
+        assert!(c.flags.contains(
+            ClientFlags::READONLY
+                | ClientFlags::IGNORESIZE
+                | ClientFlags::NO_DETACH_ON_DESTROY
+                | ClientFlags::NO_TSP
+        ));
+        apply_flags(&mut c, b"!ignore-size,!no-detach-on-destroy,!no-tsp,!bogus");
+        assert!(!c.flags.intersects(
+            ClientFlags::IGNORESIZE | ClientFlags::NO_DETACH_ON_DESTROY | ClientFlags::NO_TSP
+        ));
         assert!(c.flags.contains(ClientFlags::READONLY));
     }
 
