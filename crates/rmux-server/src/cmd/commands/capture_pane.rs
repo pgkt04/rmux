@@ -48,11 +48,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
         output = raw_grid(server, &p.base);
     } else if args.has(b'P') != 0 && args.has(b'H') == 0 {
         for byte in p.parser.pending() {
-            if args.has(b'C') != 0
-                && (*byte < b' '
-                    || *byte == b'\\'
-                    || (cfg!(any(target_os = "macos", target_arch = "x86_64")) && *byte >= 128))
-            {
+            if args.has(b'C') != 0 && (*byte < b' ' || *byte > b'~' || *byte == b'\\') {
                 output.extend_from_slice(format!("\\{byte:03o}").as_bytes());
             } else {
                 output.push(*byte);
@@ -336,6 +332,10 @@ fn raw_grid(server: &Server, screen: &rmux_emu::screen::Screen) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::cmd::{commands::break_pane::tests as harness, find::CmdFindState, metadata};
+    use crate::model::{spawn::SpawnFlags, window};
+
     #[test]
     fn raw_empty_screen_records() {
         let mut server = crate::server::Server::default();
@@ -343,5 +343,46 @@ mod tests {
             rmux_emu::screen::Screen::new(1, 1, 20, Default::default(), &mut server.hyperlinks)
                 .unwrap();
         assert_eq!(super::raw_grid(&server, &screen), b"G 1x1 (0/20)\n\tL 0 (0) flags=NONE[0] 0/0\n\t\tC 0,0 data=(1,1, ) flags=NONE[0] attr=NONE[0] fg=default[8] bg=default[8] us=default[8] link=NONE linkid=NONE\n");
+    }
+
+    #[test]
+    fn capture_pane_pending_escapes_del_and_high_bytes() {
+        let mut server = Server::default();
+        let w = window::window_create(&mut server, 20, 4, 0, 0).unwrap();
+        let wp = window::window_add_pane(&mut server, w, None, 10, SpawnFlags::default()).unwrap();
+        {
+            let p = server.panes.get_mut(wp).unwrap();
+            let mut sink = rmux_emu::screen::write::ScreenOnlySink;
+            let mut writer = rmux_emu::screen::write::ScreenWriteCtx::start(
+                &mut p.base,
+                &mut sink,
+                rmux_emu::screen::write::ScreenWritePolicy::default(),
+                &mut server.hyperlinks,
+                #[cfg(feature = "sixel")]
+                None,
+            );
+            let mut input_sink = rmux_emu::input::NullSink;
+            let policy = rmux_emu::input::InputPolicy::default();
+            p.parser.parse(
+                &mut writer,
+                None,
+                &policy,
+                &mut input_sink,
+                b"\x1b]2; ~\\\x7f\x80\xff",
+            );
+            writer.finish();
+        }
+        let target = CmdFindState {
+            wp: Some(wp),
+            ..Default::default()
+        };
+        let item = harness::item(&mut server, target, target);
+        let cmd = harness::command(&metadata::CMD_CAPTURE_PANE, &[(b'P', None), (b'C', None)]);
+        assert_eq!(execute(&mut server, &cmd, item), CmdReturn::Normal);
+        let buf = model::paste::paste_get_top(&server).unwrap();
+        assert_eq!(
+            model::paste::paste_buffer_data(&server, buf).unwrap(),
+            b"\\033]2; ~\\134\\177\\200\\377"
+        );
     }
 }
