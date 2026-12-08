@@ -275,8 +275,6 @@ fn search_by_border_walks_children_in_order() {
         "inside a leaf"
     );
     assert_eq!(search_by_border(&srv.cells, root, 200, 200), None);
-    // A float overlapping the border: the float child is inside, so recursion
-    // into the (leaf) float returns None.
     let f = new_float(
         &mut srv,
         p0,
@@ -285,8 +283,37 @@ fn search_by_border_walks_children_in_order() {
     )
     .unwrap();
     assert_eq!(g(&srv, f), (38, 2, 10, 6));
-    // The float is inside, so the search recurses into it and finds nothing.
-    assert_eq!(search_by_border(&srv.cells, root, 40, 5), None);
+    assert_eq!(search_by_border(&srv.cells, root, 40, 5), Some(c0));
+}
+
+#[test]
+fn search_by_border_skips_floating_children() {
+    let mut srv = FakeServer::new();
+    let (w, p0) = srv.window(80, 24);
+    let p1 = split(&mut srv, p0, LR, -1, SpawnFlags::default());
+    let _p2 = split(&mut srv, p1, TB, -1, SpawnFlags::default());
+    let root = srv.win(w).layout_root.unwrap();
+    let c0 = srv.pane(p0).layout_cell.unwrap();
+    let c1 = srv.pane(p1).layout_cell.unwrap();
+
+    let _f_overlap = new_float(
+        &mut srv,
+        p0,
+        &[(b'x', "10"), (b'y', "6"), (b'X', "38"), (b'Y', "2")],
+        PaneLines::None,
+    )
+    .unwrap();
+    let _f_aside = new_float(
+        &mut srv,
+        p0,
+        &[(b'x', "10"), (b'y', "6"), (b'X', "5"), (b'Y', "2")],
+        PaneLines::None,
+    )
+    .unwrap();
+
+    assert_eq!(search_by_border(&srv.cells, root, 40, 5), Some(c0));
+    assert_eq!(search_by_border(&srv.cells, root, 40, 15), Some(c0));
+    assert_eq!(search_by_border(&srv.cells, root, 50, 12), Some(c1));
 }
 
 // --- work item 3: fix_offsets and fix_panes ----------------------------------
