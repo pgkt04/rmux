@@ -1093,31 +1093,20 @@ fn replace_format_u32(reply: &mut Reply, key: &str, value: u32) {
     reply.stdout = out;
 }
 
-fn apply_planned_visible_jump_diff(
+fn planned_visible_jump(
     name: &str,
     kind: &str,
     before_oy: Option<u32>,
-    expected: &mut Snapshot,
-    actual: &Snapshot,
-) {
+    expected: &Reply,
+) -> Option<(u32, u32)> {
     if kind != "valid" || !matches!(name, "jump-to-mark" | "next-prompt" | "previous-prompt") {
-        return;
+        return None;
     }
-    let (Some(before_oy), Some(hsize), Some(sy), Some(oracle_oy), Some(oracle_cy)) = (
-        before_oy,
-        format_u32(&expected.formats, "history_size"),
-        format_u32(&expected.formats, "pane_height"),
-        format_u32(&expected.formats, "scroll_position"),
-        format_u32(&expected.formats, "copy_cursor_y"),
-    ) else {
-        return;
-    };
-    let (Some(actual_oy), Some(actual_cy)) = (
-        format_u32(&actual.formats, "scroll_position"),
-        format_u32(&actual.formats, "copy_cursor_y"),
-    ) else {
-        return;
-    };
+    let before_oy = before_oy?;
+    let hsize = format_u32(expected, "history_size").expect("history_size");
+    let sy = format_u32(expected, "pane_height").expect("pane_height");
+    let oracle_oy = format_u32(expected, "scroll_position").expect("scroll_position");
+    let oracle_cy = format_u32(expected, "copy_cursor_y").expect("copy_cursor_y");
     let target_y = hsize - oracle_oy + oracle_cy;
     let top = hsize - before_oy;
     let (want_oy, want_cy) = if target_y >= top && target_y < top + sy {
@@ -1134,15 +1123,54 @@ fn apply_planned_visible_jump_diff(
         };
         (hsize - offset, cy)
     };
-    if (want_oy, want_cy) == (oracle_oy, oracle_cy) || (actual_oy, actual_cy) != (want_oy, want_cy)
-    {
-        return;
+    ((want_oy, want_cy) != (oracle_oy, oracle_cy)).then_some((want_oy, want_cy))
+}
+
+fn copy_cursor(driver: &Driver) -> (u32, u32, u32) {
+    let reply = driver.mux.required(&[
+        "display-message",
+        "-p",
+        "-t",
+        TARGET,
+        "#{scroll_position} #{copy_cursor_y} #{copy_cursor_x}",
+    ]);
+    let text = String::from_utf8(reply.stdout).expect("utf-8 cursor position");
+    let values: Vec<u32> = text
+        .split_whitespace()
+        .map(|value| value.parse().expect("cursor position number"))
+        .collect();
+    (values[0], values[1], values[2])
+}
+
+fn replay_planned_viewport(driver: &Driver, label: &str, want_oy: u32, want_cy: u32) {
+    let (oy, _, cx) = copy_cursor(driver);
+    assert!(
+        want_oy > oy,
+        "{label}: the pinned jump left the view above the planned one"
+    );
+    driver.mux.mode(&["goto-line", &want_oy.to_string()]);
+    let (_, cy, _) = copy_cursor(driver);
+    if want_cy > cy {
+        driver
+            .mux
+            .mode(&["-N", &(want_cy - cy).to_string(), "cursor-down"]);
     }
-    replace_format_u32(&mut expected.formats, "scroll_position", want_oy);
-    replace_format_u32(&mut expected.formats, "copy_position", want_oy);
-    replace_format_u32(&mut expected.formats, "copy_cursor_y", want_cy);
-    expected.visible = actual.visible.clone();
-    expected.readonly_visible = actual.readonly_visible.clone();
+    for _ in 0..2 * WIDTH {
+        let (_, y, x) = copy_cursor(driver);
+        if x == cx || y != want_cy {
+            break;
+        }
+        driver.mux.mode(&[if x < cx {
+            "cursor-right"
+        } else {
+            "cursor-left"
+        }]);
+    }
+    assert_eq!(
+        copy_cursor(driver),
+        (want_oy, want_cy, cx),
+        "{label}: pinned oracle replay of the planned viewport"
+    );
 }
 
 fn copy_format_line(reply: &mut Reply, from: &Reply, key: &str) {
@@ -1334,13 +1362,12 @@ fn run_case(
             "{label}: read-only caller did not reach the command rejection path"
         );
     }
-    apply_planned_visible_jump_diff(
-        name,
-        case.kind,
-        before_oy,
-        &mut after_expected,
-        &after_actual,
-    );
+    if let Some((want_oy, want_cy)) =
+        planned_visible_jump(name, case.kind, before_oy, &after_expected.formats)
+    {
+        replay_planned_viewport(expected, &label, want_oy, want_cy);
+        after_expected = expected.snapshot();
+    }
     apply_planned_scroll_to_mouse_diff(
         name,
         case.kind,
@@ -1364,13 +1391,6 @@ fn run_case(
     );
     let mut probe_after_expected = expected.snapshot();
     let probe_after_actual = actual.snapshot();
-    apply_planned_visible_jump_diff(
-        name,
-        case.kind,
-        before_oy,
-        &mut probe_after_expected,
-        &probe_after_actual,
-    );
     apply_planned_scroll_to_mouse_diff(
         name,
         case.kind,
