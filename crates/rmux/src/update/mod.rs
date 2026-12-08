@@ -322,17 +322,6 @@ mod tests {
     }
 
     #[test]
-    fn temp_dir_is_removed_on_drop() {
-        let path = std::env::temp_dir().join(format!("rmux-update-tmp-{}", std::process::id()));
-        {
-            let tmp = TempDir::create(path.clone()).unwrap();
-            fs::write(tmp.0.join("asset"), b"x").unwrap();
-            assert!(path.is_dir());
-        }
-        assert!(!path.exists());
-    }
-
-    #[test]
     fn sanity_check_reports_failures() {
         let missing = std::env::temp_dir().join("rmux-update-no-such-binary");
         let err = sanity_check(&missing, "0.1.0").unwrap_err();

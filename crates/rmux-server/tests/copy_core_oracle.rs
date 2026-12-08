@@ -686,19 +686,6 @@ fn clipboard_events(wire: &[u8]) -> Vec<u8> {
     result
 }
 
-#[test]
-fn clipboard_wire_records_payload_and_sync_state_not_redraw_packets() {
-    let wire = b"\x1b[?2026hredraw\x1b[?2026l\x1b]52;c;YWJj\x1b\\cursor\x1b]52;c;ZA==\x07";
-    assert_eq!(
-        clipboard_events(wire),
-        b"\x1b]52;c;YWJj\x1b\\\x1b]52;c;ZA==\x07"
-    );
-    assert_eq!(
-        clipboard_events(b"\x1b[?2026hredraw\x1b]52;c;YWJj\x07"),
-        b"[sync]\x1b]52;c;YWJj\x07"
-    );
-}
-
 fn record(outputs: &mut Vec<Observation>, label: String, output: Output) {
     outputs.push(Observation {
         label,

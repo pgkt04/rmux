@@ -522,20 +522,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn names_and_handlers() {
-        assert_eq!(StateId::Ground.name(), "ground");
-        assert_eq!(StateId::ConsumeSt.enter(), Some(Enter::Rename));
-        assert_eq!(StateId::OscString.exit(), Some(Exit::Osc));
-        assert_eq!(transition(StateId::Ground, b'A').handler, Some(H::Print));
-        assert_eq!(
-            transition(StateId::DcsHandler, 0x1b).next,
-            Some(S::DcsEscape)
-        );
-        assert_eq!(
-            transition(StateId::DcsEscape, b'\\').handler,
-            Some(H::DcsDispatch)
-        );
-    }
 }

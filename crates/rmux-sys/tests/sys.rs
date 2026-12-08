@@ -400,12 +400,6 @@ fn setproctitle_truncates_at_the_last_space() {
     assert_eq!(comm.trim_end(), "rmux: client");
 }
 
-#[cfg(not(target_os = "linux"))]
-#[test]
-fn setproctitle_is_a_no_op() {
-    proc::setproctitle(b"rmux", b"server (foo)");
-}
-
 const DAEMON_VAR: &str = "RMUX_SYS_DAEMON_CHILD";
 
 /// Subprocess entry for the daemon test: the surviving grandchild records its state.

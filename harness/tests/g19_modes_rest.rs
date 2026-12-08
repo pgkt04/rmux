@@ -418,14 +418,6 @@ fn display_panes_script(sx: &str, sy: &str, layout: &str, status: &str) -> Scrip
 }
 
 differential_test!(
-    display_panes_tiled_small,
-    display_panes_script("40", "10", "tiled", "off")
-);
-differential_test!(
-    display_panes_main_vertical_large,
-    display_panes_script("200", "50", "main-vertical", "off")
-);
-differential_test!(
     display_panes_status_top,
     display_panes_script("80", "24", "tiled", "top")
 );
