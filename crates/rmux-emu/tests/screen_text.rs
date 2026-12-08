@@ -155,14 +155,22 @@ fn copy_avoids_split_wide_cells_and_preview_advances_cursor() {
 }
 
 #[test]
-fn fast_copy_writes_first_hidden_cell_then_stops_row() {
-    use rmux_emu::screen::write::{DrawOp, DrawSnapshot, ScreenRenderEffects, TtySink};
+fn fast_copy_draws_past_hidden_cells_and_crops_wide_cells() {
+    use rmux_emu::screen::write::{
+        DrawCommand, DrawOp, DrawSnapshot, ScreenRenderEffects, TtySink,
+    };
     use std::ops::Range;
-    struct HiddenSink;
-    impl TtySink for HiddenSink {
-        fn draw(&mut self, _: DrawOp<'_>, _: &DrawSnapshot) {}
-        fn visible_columns(&mut self, _: u32, _: u32, _: u32, out: &mut Vec<Range<u32>>) {
+    #[derive(Default)]
+    struct HoleSink(Vec<(u32, Vec<u8>)>);
+    impl TtySink for HoleSink {
+        fn draw(&mut self, op: DrawOp<'_>, snapshot: &DrawSnapshot) {
+            if let DrawCommand::Cell(cell) = op.command {
+                self.0.push((snapshot.old_cx, cell.data.bytes().to_vec()));
+            }
+        }
+        fn visible_columns(&mut self, x: u32, _: u32, n: u32, out: &mut Vec<Range<u32>>) {
             out.clear();
+            out.extend((x..x + n).filter(|&c| c != 1 && c != 4).map(|c| c..c + 1));
         }
         fn obscured(&mut self) -> bool {
             true
@@ -174,14 +182,19 @@ fn fast_copy_writes_first_hidden_cell_then_stops_row() {
         fn begin_write(&mut self) {}
     }
     let mut registry = HyperlinkRegistry::new();
-    let mut src = Screen::new(4, 2, 0, ScreenResetPolicy::default(), &mut registry).unwrap();
+    let mut src = Screen::new(6, 2, 0, ScreenResetPolicy::default(), &mut registry).unwrap();
     let mut cell = DEFAULT_CELL;
-    cell.data = rmux_util::utf8::Utf8Data::set(b'a');
-    src.grid.view_set_cell(0, 0, &cell);
-    cell.data = rmux_util::utf8::Utf8Data::set(b'b');
-    src.grid.view_set_cell(1, 0, &cell);
-    let mut dst = Screen::new(4, 2, 0, ScreenResetPolicy::default(), &mut registry).unwrap();
-    let mut sink = HiddenSink;
+    for (x, ch) in [(0, b'a'), (1, b'b'), (2, b'c')] {
+        cell.data = rmux_util::utf8::Utf8Data::set(ch);
+        src.grid.view_set_cell(x, 0, &cell);
+    }
+    cell.data = rmux_util::utf8::Utf8Data::from_wc('界' as u32).unwrap();
+    src.grid.view_set_cell(3, 0, &cell);
+    cell.data = rmux_util::utf8::Utf8Data::set(b' ');
+    cell.flags = GridCellFlags::PADDING;
+    src.grid.view_set_cell(4, 0, &cell);
+    let mut dst = Screen::new(6, 2, 0, ScreenResetPolicy::default(), &mut registry).unwrap();
+    let mut sink = HoleSink::default();
     let mut ctx = ScreenWriteCtx::start(
         &mut dst,
         &mut sink,
@@ -190,9 +203,16 @@ fn fast_copy_writes_first_hidden_cell_then_stops_row() {
         #[cfg(feature = "sixel")]
         None,
     );
-    ctx.fast_copy(&src, 0, 0, 4, 1);
-    assert_eq!(ctx.screen.grid.view_get_cell(0, 0).data.bytes(), b"a");
-    assert_eq!(ctx.screen.grid.view_get_cell(1, 0).data.bytes(), b" ");
+    ctx.fast_copy(&src, 0, 0, 5, 1);
+    assert_eq!(ctx.screen.grid.view_get_cell(1, 0).data.bytes(), b"b");
+    assert_eq!(
+        ctx.screen.grid.view_get_cell(3, 0).data.bytes(),
+        "界".as_bytes()
+    );
     assert_eq!((ctx.screen.cx, ctx.screen.cy), (0, 0));
     ctx.finish();
+    assert_eq!(
+        sink.0,
+        [(0, b"a".to_vec()), (2, b"c".to_vec()), (3, b" ".to_vec())]
+    );
 }
