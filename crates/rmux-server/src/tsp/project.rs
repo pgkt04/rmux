@@ -4,7 +4,7 @@ use super::{
     client::{ClientTspState, RequestOwner, Slot},
     projection::Projection,
     surface::{SurfaceId, SurfaceMode},
-    wire::{APC_LIMIT, WireMessage},
+    wire::{APC_LIMIT, CREDIT_LIMIT, WireMessage},
 };
 use crate::{
     client::ClientFlags,
@@ -582,7 +582,7 @@ fn open_projection(
         generation,
         handle.0
     );
-    let credits = c.tsp.hello().map_or(1, |h| h.credits.min(2));
+    let credits = c.tsp.hello().map_or(1, |h| h.credits.min(CREDIT_LIMIT));
     let send_hello = c.tsp.projection_hello.as_ref() != Some(&hello);
     let mut awaiting = None;
     if send_hello || blobs.is_some() {

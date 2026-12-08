@@ -7,6 +7,7 @@ use std::{
 
 pub const APC_LIMIT: usize = 262_144;
 pub const JOINED_LIMIT: usize = 24 * 1024 * 1024;
+pub const CREDIT_LIMIT: usize = 8;
 pub const DA1: &[u8] = b"\x1b[c";
 pub const PANE_DA1: &[u8] = b"\x1b[?1;2c";
 pub const BROKER_ENV: &str = "RMUX_TSP";
@@ -224,7 +225,7 @@ impl DisplayContract {
             kinds: offered(|h| h.kinds),
             features: offered(|h| h.features).without(NameSet::WITHHELD),
             apc: viewers.iter().map(|h| h.apc).min()?.min(65536),
-            credits: viewers.iter().map(|h| h.credits).min()?.min(2),
+            credits: viewers.iter().map(|h| h.credits).min()?.min(CREDIT_LIMIT),
             cols,
             cell: first.cell.clone(),
             dark: first.dark,
@@ -396,9 +397,9 @@ mod tests {
     }
     #[test]
     fn capability_intersection_excludes_flow() {
-        let mut h: Hello = serde_json::from_value(json!({"v":1,"kinds":["col","el"],"features":["flow","styles"],"credits":7,"apc":100000})).unwrap();
+        let mut h: Hello = serde_json::from_value(json!({"v":1,"kinds":["col","el"],"features":["flow","styles"],"credits":9,"apc":100000})).unwrap();
         let contract = DisplayContract::intersect(&[&h], 0, 80).unwrap();
-        assert_eq!(contract.credits, 2);
+        assert_eq!(contract.credits, 8);
         assert_eq!(contract.apc, 65536);
         assert!(!contract.features.contains("flow"));
         assert!(contract.features.contains("styles"));
