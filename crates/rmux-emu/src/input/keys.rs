@@ -441,7 +441,7 @@ pub fn encode_key(
         if mode.contains(ScreenMode::KEYS_EXTENDED_2) {
             key = u64::from(C0::HT) | (key & !KeyMasks::KEY) | SHIFT;
         } else {
-            key &= !KeyMasks::MODIFIERS;
+            key &= !(KeyMasks::MODIFIERS | IMPLIED_META);
         }
     }
 

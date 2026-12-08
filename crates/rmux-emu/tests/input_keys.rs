@@ -295,6 +295,40 @@ fn btab_extended_2_vs_not() {
 }
 
 #[test]
+fn btab_clears_implied_meta_without_extended_2() {
+    let base = ScreenMode::default();
+    assert_eq!(
+        encode(base, SpecialKey::BTAB | META | IMPLIED_META).unwrap(),
+        b"\x1b[Z"
+    );
+    assert_eq!(
+        encode(base, SpecialKey::BTAB | CTRL | META | IMPLIED_META).unwrap(),
+        b"\x1b[Z"
+    );
+    assert_eq!(
+        encode(
+            ScreenMode::KEYS_EXTENDED,
+            SpecialKey::BTAB | META | IMPLIED_META
+        )
+        .unwrap(),
+        b"\x1b[Z"
+    );
+    let m2 = ScreenMode::KEYS_EXTENDED_2;
+    assert_eq!(
+        encode(m2, SpecialKey::BTAB | META | IMPLIED_META).unwrap(),
+        b"\x1b[27;4;9~"
+    );
+    let csiu = KeyPolicy {
+        format: ExtendedKeysFormat::CsiU,
+        ..KeyPolicy::default()
+    };
+    assert_eq!(
+        encode_with(m2, SpecialKey::BTAB | META | IMPLIED_META, &csiu).unwrap(),
+        b"\x1b[9;4u"
+    );
+}
+
+#[test]
 fn regress_modified_function_keys_in_table_without_extended_mode() {
     // input_key_build expands the templates, so these work in every mode
     // ("Many of these pass without extended keys enabled", input-keys.sh:276).
