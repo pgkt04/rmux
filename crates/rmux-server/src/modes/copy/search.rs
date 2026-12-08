@@ -438,6 +438,9 @@ pub fn move_right(s: &Screen, x: &mut u32, y: &mut u32, wrap: bool) {
 
 pub fn mark_at(data: &CopyModeData, x: u32, y: u32) -> Option<usize> {
     let gd = &data.backing.screen().grid;
+    if x >= gd.sx() {
+        return None;
+    }
     let top = gd.hsize().checked_sub(data.oy)?;
     if y < top || y >= top + gd.sy() {
         return None;
@@ -448,6 +451,13 @@ pub fn mark_at(data: &CopyModeData, x: u32, y: u32) -> Option<usize> {
         .checked_add(x as usize)?;
     let size = (gd.sx() as usize).checked_mul(gd.sy() as usize)?;
     (at < size).then_some(at)
+}
+
+pub fn mark_at_cursor(data: &CopyModeData) -> Option<(usize, bool)> {
+    let sx = data.backing.screen().grid.sx();
+    let after = data.cx >= sx;
+    let cx = if after { sx - 1 } else { data.cx };
+    Some((mark_at(data, cx, data.backing_y())?, after))
 }
 
 pub fn match_start_end(data: &CopyModeData, at: usize) -> Option<(usize, usize)> {
@@ -465,8 +475,11 @@ pub fn match_start_end(data: &CopyModeData, at: usize) -> Option<(usize, usize)>
 
 pub fn match_at_cursor(data: &CopyModeData) -> Option<(u32, u32, u32, u32)> {
     let marks = data.search.marks.as_ref()?;
-    let mut at = mark_at(data, data.cx, data.backing_y())?;
+    let (mut at, after) = mark_at_cursor(data)?;
     if *marks.get(at)? == 0 {
+        if after {
+            return None;
+        }
         at = at.checked_sub(1)?;
         if *marks.get(at)? == 0 {
             return None;
@@ -1151,6 +1164,18 @@ mod tests {
         let (mut x, mut y) = (0, 0);
         move_after_search_mark(&d, &mut x, &mut y, true);
         assert_eq!((x, y), (0, 0));
+    }
+
+    #[test]
+    fn cursor_after_the_last_column_reads_its_own_row_marks() {
+        let mut d = data(4, 2, 0);
+        d.search.marks = Some(vec![0, 0, 0, 0, 1, 1, 0, 0]);
+        d.cx = 4;
+        d.cy = 0;
+        assert_eq!(mark_at(&d, 4, 0), None);
+        assert_eq!(match_at_cursor(&d), None);
+        d.search.marks = Some(vec![0, 0, 1, 1, 0, 0, 0, 0]);
+        assert_eq!(match_at_cursor(&d), Some((2, 0, 3, 0)));
     }
 
     #[test]

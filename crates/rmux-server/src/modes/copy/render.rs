@@ -314,19 +314,17 @@ fn update_style(
     if mark == 0 {
         return;
     }
-    if let Some(mut cursor) = super::search::mark_at(data, data.cx, cy) {
-        let found = if cursor != 0
+    if let Some((mut cursor, after)) = super::search::mark_at_cursor(data) {
+        let found = if (after || cursor != 0)
             && style.modekeys == ModeKeys::Emacs
             && data.search.searchdirection == SearchDirection::Down
         {
-            if marks[cursor - 1] == mark {
+            if !after {
                 cursor -= 1;
-                true
-            } else {
-                false
             }
-        } else {
             marks[cursor] == mark
+        } else {
+            !after && marks[cursor] == mark
         };
         if found
             && let Some((start, end)) = super::search::match_start_end(data, cursor)
@@ -1018,6 +1016,26 @@ mod tests {
                 let mut cell = DEFAULT_CELL;
                 update_style(&data, x, 0, &mut cell, &style);
                 assert_eq!(cell.fg, Colour(expected[x as usize]));
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_after_the_last_column_highlights_only_its_own_row_match() {
+        let mut registry = HyperlinkRegistry::new();
+        let mut data = pure_data(5, 2, &mut registry);
+        data.cx = 5;
+        data.search.marks = Some(vec![0, 0, 0, 1, 1, 2, 2, 0, 0, 0]);
+        data.search.searchdirection = SearchDirection::Down;
+        let mut style = plain_style();
+        style.matched.fg = Colour(1);
+        style.current_match.fg = Colour(2);
+        for (keys, expected) in [(ModeKeys::Emacs, [2, 1]), (ModeKeys::Vi, [1, 1])] {
+            style.modekeys = keys;
+            for (y, x) in [(0, 4), (1, 0)] {
+                let mut cell = DEFAULT_CELL;
+                update_style(&data, x, y, &mut cell, &style);
+                assert_eq!(cell.fg, Colour(expected[y as usize]), "{keys:?} row {y}");
             }
         }
     }
