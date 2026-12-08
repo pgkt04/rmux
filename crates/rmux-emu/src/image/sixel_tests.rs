@@ -148,6 +148,33 @@ fn exact_units() {
 }
 
 #[test]
+fn parse_rejects_invalid_and_out_of_range_numbers() {
+    for invalid in [
+        b"q#@".as_slice(),
+        b"q#;2;;;@",
+        b"q#0;2;0;0;@",
+        b"q\"1;1;;1#0@",
+        b"q#4294967296@",
+        b"q\"0;0;4294967297;1#0@",
+        b"q\"1;1;1;4294967297#0@",
+        b"q#0;4294967298;0;0;0@",
+        b"q#0;2;4294967296;0;0@",
+        b"q#0;2;0;4294967296;0@",
+        b"q#0;2;0;0;4294967296@",
+    ] {
+        assert_eq!(
+            SixelImage::parse(invalid, 0, nz(2), nz(3)),
+            Err(SixelError::InvalidPayload),
+            "{}",
+            String::from_utf8_lossy(invalid)
+        );
+    }
+    assert!(SixelImage::parse(b"q#0@\"", 0, nz(2), nz(3)).is_ok());
+    assert!(SixelImage::parse(b"q#0@\"1;1", 0, nz(2), nz(3)).is_ok());
+    assert!(SixelImage::parse(b"q\";;2;3#0@", 0, nz(2), nz(3)).is_ok());
+}
+
+#[test]
 fn pinned_c_differential() {
     let root = std::env::var("RMUX_TMUX_SOURCE").unwrap_or_else(|_| "/Users/j/fun/tmux".into());
     let source = Command::new("git")
@@ -244,12 +271,15 @@ fn pinned_c_differential() {
                 "C failure for {} {crop:?}",
                 hex(&bytes)
             );
-            assert_eq!(
-                actual,
-                String::from_utf8(result.stdout).unwrap(),
-                "payload={} crop={crop:?}",
-                hex(&bytes)
-            );
+            let expected = if matches!(
+                bytes.as_slice(),
+                b"q#;2;;;@" | b"q#@" | b"q#4294967296@" | b"q\"0;0;4294967297;1#0@"
+            ) {
+                "bad\n".to_owned()
+            } else {
+                String::from_utf8(result.stdout).unwrap()
+            };
+            assert_eq!(actual, expected, "payload={} crop={crop:?}", hex(&bytes));
         }
     }
     let sample = Command::new("git")

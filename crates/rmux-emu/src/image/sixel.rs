@@ -85,6 +85,19 @@ fn number(bytes: &[u8], start: usize) -> (u32, usize) {
     (value as u32, p)
 }
 
+fn parse_number(bytes: &[u8], start: usize) -> Option<(u32, usize)> {
+    let mut p = start;
+    if !bytes.get(p).is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut value = 0u32;
+    while let Some(&ch) = bytes.get(p).filter(|ch| ch.is_ascii_digit()) {
+        value = value.checked_mul(10)?.checked_add(u32::from(ch - b'0'))?;
+        p += 1;
+    }
+    Some((value, p))
+}
+
 impl SixelImage {
     fn empty(p2: u32, xpixel: u32, ypixel: u32) -> Self {
         Self {
@@ -173,7 +186,11 @@ impl SixelImage {
                     {
                         last += 1;
                     }
-                    let (first, mut end) = number(bytes, p);
+                    let (first, mut end) = if ch == b'#' {
+                        parse_number(bytes, p).ok_or(SixelError::InvalidPayload)?
+                    } else {
+                        number(bytes, p)
+                    };
                     if ch == b'#' {
                         if first > 1024 {
                             return Err(SixelError::InvalidPayload);
@@ -185,7 +202,11 @@ impl SixelImage {
                         p = last;
                         continue;
                     }
-                    let (second, next) = number(bytes, end + 1);
+                    let (second, next) = if ch == b'#' {
+                        parse_number(bytes, end + 1).ok_or(SixelError::InvalidPayload)?
+                    } else {
+                        number(bytes, end + 1)
+                    };
                     end = next;
                     if ch == b'"' && end == last {
                         p = last;
@@ -194,12 +215,14 @@ impl SixelImage {
                     if end == last || bytes.get(end) != Some(&b';') {
                         return Err(SixelError::InvalidPayload);
                     }
-                    let (third, next) = number(bytes, end + 1);
+                    let (third, next) =
+                        parse_number(bytes, end + 1).ok_or(SixelError::InvalidPayload)?;
                     end = next;
                     if end == last || bytes.get(end) != Some(&b';') {
                         return Err(SixelError::InvalidPayload);
                     }
-                    let (fourth, next) = number(bytes, end + 1);
+                    let (fourth, next) =
+                        parse_number(bytes, end + 1).ok_or(SixelError::InvalidPayload)?;
                     end = next;
                     if ch == b'"' {
                         if end != last || third > LIMIT || fourth > LIMIT {
@@ -214,7 +237,8 @@ impl SixelImage {
                         if end == last || bytes.get(end) != Some(&b';') {
                             return Err(SixelError::InvalidPayload);
                         }
-                        let (fifth, end) = number(bytes, end + 1);
+                        let (fifth, end) =
+                            parse_number(bytes, end + 1).ok_or(SixelError::InvalidPayload)?;
                         if end != last
                             || !matches!(second, 1 | 2)
                             || third > if second == 1 { 360 } else { 100 }
