@@ -136,7 +136,7 @@ fn join(
         fl.cellsize = left as u16;
         fl.used = left as u16;
         lines -= 1;
-    } else if !wrapped {
+    } else if !src[from].flags.contains(GridLineFlags::WRAPPED) {
         target.lines[to].flags.remove(GridLineFlags::WRAPPED);
     }
 

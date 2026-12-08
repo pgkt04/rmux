@@ -740,6 +740,20 @@ fn reflow_cases_and_metadata() {
 }
 
 #[test]
+fn reflow_join_keeps_wrap_when_next_cell_does_not_fit() {
+    let mut gd = Grid::new(4, 3, 10);
+    text(&mut gd, 0, "a");
+    gd.get_line_mut(0).flags.insert(GridLineFlags::WRAPPED);
+    text(&mut gd, 1, "bc");
+    gd.get_line_mut(1).flags.insert(GridLineFlags::WRAPPED);
+    gd.set_cell(0, 2, &ch("中", 2));
+    gd.set_padding(1, 2, Colour::DEFAULT);
+    gd.reflow(4);
+    assert_eq!(row(&gd, 0), "abc");
+    assert!(gd.get_line(0).flags.contains(GridLineFlags::WRAPPED));
+}
+
+#[test]
 fn wrap_and_unwrap_positions() {
     let mut gd = Grid::new(4, 3, 10);
     text(&mut gd, 0, "abcd");
