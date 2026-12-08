@@ -101,3 +101,111 @@ fn reader_origin_uses_backing_coordinates() {
     data.oy = 0;
     assert_eq!(reader_origin(&data), (0, 0, 2, 1, 2));
 }
+
+#[test]
+fn acquire_cursor_redraws_all_scrolled_selection_rows() {
+    use crate::cmd::arguments::Args;
+    use crate::model::{pane, session, window};
+    use crate::modes::WindowModeFlags;
+    use crate::modes::copy::{CopyModeDriver, CopyModeKind};
+    use rmux_emu::screen::write::{ScreenOnlySink, ScreenWriteCtx, ScreenWritePolicy};
+    use std::rc::Rc;
+
+    let setup = || {
+        let mut server = Server::default();
+        let options = server.options.create(Some(server.options.global_s));
+        let session = session::session_create(
+            &mut server,
+            session::SessionCreate {
+                prefix: None,
+                name: Some(b"motion".to_vec()),
+                cwd: b"/tmp".to_vec(),
+                environment: Default::default(),
+                options,
+                termios: None,
+            },
+        );
+        let window = window::window_create(&mut server, 6, 8, 0, 0).unwrap();
+        session::session_attach(&mut server, session, window, 0).unwrap();
+        let pane = pane::pane_create(&mut server, window, 6, 8, 50).unwrap();
+        {
+            let p = server.panes.get_mut(pane).unwrap();
+            let mut sink = ScreenOnlySink;
+            let mut ctx = ScreenWriteCtx::start(
+                &mut p.base,
+                &mut sink,
+                ScreenWritePolicy::default(),
+                &mut server.hyperlinks,
+                #[cfg(feature = "sixel")]
+                None,
+            );
+            ctx.puts(
+                &DEFAULT_CELL,
+                b"AAAAAABBBBBBCCCCCCDDDDDDEEEEEEFFFFFFGGGGGGHHHHHHIIIIIIJJJJJJ",
+            );
+            ctx.finish();
+        }
+        let mode = pane::pane_set_mode(
+            &mut server,
+            pane,
+            b"copy-mode",
+            WindowModeFlags::default(),
+            Rc::new(CopyModeDriver {
+                kind: CopyModeKind::Copy {
+                    source: None,
+                    args: Args::default(),
+                },
+            }),
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        state::data_mut(&mut server, mode).unwrap().hide_position = true;
+        render::redraw_screen(&mut server, mode);
+        (server, mode)
+    };
+    let screen_row = |server: &Server, mode: ModeId, y: u32| -> Vec<u8> {
+        let s = state::screen(server, mode).unwrap();
+        let mut out = Vec::new();
+        for x in 0..6 {
+            out.extend_from_slice(s.grid.get_cell(x, y).data.bytes());
+        }
+        out
+    };
+
+    let (mut server, mode) = setup();
+    scroll_down(&mut server, mode, 1);
+    select::update_cursor(&mut server, mode, 2, 5);
+    select::start_selection(&mut server, mode);
+    {
+        let grid = &mut state::data_mut(&mut server, mode)
+            .unwrap()
+            .backing
+            .screen_mut()
+            .grid;
+        grid.set_cells(0, 3, &DEFAULT_CELL, b"333333");
+        grid.set_cells(0, 4, &DEFAULT_CELL, b"444444");
+        grid.set_cells(0, 7, &DEFAULT_CELL, b"777777");
+    }
+    cursor_start_of_line(&mut server, mode);
+    assert_eq!(screen_row(&server, mode, 3), b"333333");
+    assert_eq!(screen_row(&server, mode, 4), b"444444");
+    assert_eq!(screen_row(&server, mode, 7), b"HHHHHH");
+
+    let (mut server, mode) = setup();
+    scroll_down(&mut server, mode, 1);
+    select::update_cursor(&mut server, mode, 2, 3);
+    select::start_selection(&mut server, mode);
+    {
+        let grid = &mut state::data_mut(&mut server, mode)
+            .unwrap()
+            .backing
+            .screen_mut()
+            .grid;
+        grid.set_cells(0, 6, &DEFAULT_CELL, b"666666");
+        grid.set_cells(0, 7, &DEFAULT_CELL, b"777777");
+    }
+    cursor_end_of_line(&mut server, mode);
+    assert_eq!(screen_row(&server, mode, 4), b"666666");
+    assert_eq!(screen_row(&server, mode, 5), b"777777");
+}

@@ -584,7 +584,12 @@ pub fn acquire_cursor_up(
 ) {
     let yy = hsize - oy;
     let (mut ny, cy, nd) = if py < yy {
-        (yy - py, 0, 1)
+        let ny = yy - py;
+        let nd = oldy
+            .saturating_add(ny)
+            .saturating_add(1)
+            .min(visible_sy(server, mode));
+        (ny, 0, nd)
     } else {
         (0, py - yy, oldy.wrapping_sub(py - yy).wrapping_add(1))
     };
@@ -615,8 +620,9 @@ pub fn acquire_cursor_down(
     let cy = py.wrapping_add(oy).wrapping_sub(hsize);
     let yy = sy - 1;
     let (mut ny, nd) = if cy > yy {
-        oldy = yy;
-        (cy - yy, 1)
+        let ny = cy - yy;
+        oldy = oldy.saturating_sub(ny);
+        (ny, sy - oldy)
     } else {
         (0, cy.wrapping_sub(oldy).wrapping_add(1))
     };
