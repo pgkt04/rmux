@@ -1159,7 +1159,12 @@ fn planned_scroll_to_mouse(index: usize, case: &Case<'_>, name: &str) -> bool {
         && !case.read_only
         && matches!(
             (index, case.prefix, case.flags),
-            (80, 5, "") | (163, 2, "e")
+            (80, 5, "")
+                | (163, 2, "e")
+                | (240, 1, "")
+                | (241, 2, "")
+                | (242, 5, "")
+                | (361, 2, "e")
         )
 }
 
