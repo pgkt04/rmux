@@ -91,10 +91,32 @@ fn c_rows(pinned_only: bool) -> Vec<CRow> {
         .collect()
 }
 
+fn with_upstream_rows(rows: &[CRow]) -> Vec<CRow> {
+    let mut rows = rows.to_vec();
+    let at = rows
+        .iter()
+        .position(|row| row.0 == b"search-reverse".as_slice())
+        .expect("search-reverse row");
+    rows.insert(
+        at,
+        (
+            b"search-reset".to_vec(),
+            Vec::new(),
+            0,
+            0,
+            false,
+            CopyMarkClear::Never,
+        ),
+    );
+    rows
+}
+
 fn check_table(rows: &[CRow]) {
     assert_eq!(rows.len(), 99);
+    let rows = with_upstream_rows(rows);
     assert_eq!(COMMAND_TABLE.len(), rows.len());
-    for (spec, (name, template, lower, upper, read_only, clear)) in COMMAND_TABLE.iter().zip(rows) {
+    for (spec, (name, template, lower, upper, read_only, clear)) in COMMAND_TABLE.iter().zip(&rows)
+    {
         let label = String::from_utf8_lossy(name);
         assert_eq!(spec.name, name.as_slice(), "order of {label}");
         assert_eq!(
@@ -1204,11 +1226,9 @@ fn incremental_search_restores_the_origin_on_a_changed_term() {
     assert_eq!(f.cursor(), (2, 1, 0));
     f.run(&["search-backward-incremental", "=a"]);
     assert_eq!(f.data().search.searchtype, SearchDirection::Up);
-    // C restores the origin row, then replaces cx with the cursor limit (the
-    // row end, 7), so the backward search starts from there.
     assert_eq!(
         f.cursor(),
-        (4, 0, 0),
+        (0, 0, 0),
         "the changed term restores the origin before searching up"
     );
     f.run(&["search-forward-incremental", "="]);
@@ -1220,5 +1240,43 @@ fn incremental_search_restores_the_origin_on_a_changed_term() {
     assert!(
         f.data().search.marks.is_none(),
         "a failed search clears marks"
+    );
+}
+
+#[test]
+fn incremental_search_keeps_the_last_match_when_the_term_fails() {
+    let mut f = fixture(&["abc abc", "xyz abc"], 10, 3, 50, false);
+    f.run(&["history-top"]);
+    f.run(&["search-forward-incremental", "=x"]);
+    assert_eq!(f.cursor(), (1, 1, 0));
+    f.run(&["search-forward-incremental", "=xq"]);
+    assert_eq!(f.cursor(), (1, 1, 0), "emacs keeps the last match");
+    f.run(&["search-reset"]);
+    assert_eq!((f.data().search.x, f.data().search.y), (None, None));
+
+    let mut f = fixture(&["abc abc", "xyz abc"], 10, 3, 50, true);
+    f.run(&["history-top"]);
+    f.run(&["search-forward-incremental", "=x"]);
+    assert_eq!(f.cursor(), (0, 1, 0));
+    f.run(&["search-forward-incremental", "=xq"]);
+    assert_eq!(f.cursor(), (0, 0, 0), "vi returns to the origin");
+}
+
+#[test]
+fn incremental_search_failure_rebuilds_marks_for_the_restored_view() {
+    let mut lines: Vec<String> = (0..20).map(|i| format!("row {i}")).collect();
+    lines[15] = "zz".to_owned();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut f = fixture(&refs, 10, 4, 50, false);
+    f.run(&["history-top"]);
+    let origin_oy = f.cursor().2;
+    f.run(&["search-forward-incremental", "=zz"]);
+    let found = f.cursor();
+    assert_ne!(found.2, origin_oy, "the match is outside the original view");
+    f.run(&["search-forward-incremental", "=zzq"]);
+    assert_eq!(f.cursor(), found);
+    assert!(
+        f.data().search.marks.is_some(),
+        "the restored view has visible marks"
     );
 }
