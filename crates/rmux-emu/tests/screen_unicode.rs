@@ -930,6 +930,154 @@ fn character_edits_and_insert_mode_clear_cut_wide_and_tab_cells() {
 }
 
 #[test]
+fn line_and_screen_erases_clear_cut_wide_and_tab_cells() {
+    let mut wide = cell("界", 2);
+    wide.bg = Colour(2);
+    let mut registry = HyperlinkRegistry::new();
+
+    let mut scr = screen(6, &mut registry);
+    let mut tab = DEFAULT_CELL;
+    tab.set_tab(3);
+    tab.bg = Colour(2);
+    scr.grid.view_set_cell(0, 0, &tab);
+    scr.grid.view_set_padding(1, 0, tab.bg);
+    scr.grid.view_set_padding(2, 0, tab.bg);
+    scr.grid.view_set_cell(3, 0, &cell("a", 1));
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut scr,
+        &mut sink,
+        ScreenWritePolicy::default(),
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cursormove(1, 0, false);
+    ctx.clearendofline(Colour(4));
+    let c0 = ctx.screen.grid.view_get_cell(0, 0);
+    assert_eq!(c0.data.bytes(), b" ");
+    assert_eq!(c0.bg, Colour(2));
+    assert!(
+        !c0.flags
+            .intersects(GridCellFlags::TAB | GridCellFlags::PADDING)
+    );
+    for x in 1..6 {
+        let c = ctx.screen.grid.view_get_cell(x, 0);
+        assert_eq!(c.data.bytes(), b" ");
+        assert_eq!(c.bg, Colour(4));
+    }
+    ctx.finish();
+
+    let mut scr = screen(6, &mut registry);
+    scr.grid.view_set_cell(0, 0, &cell("a", 1));
+    scr.grid.view_set_cell(1, 0, &wide);
+    scr.grid.view_set_padding(2, 0, wide.bg);
+    scr.grid.view_set_cell(3, 0, &cell("z", 1));
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut scr,
+        &mut sink,
+        ScreenWritePolicy::default(),
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cursormove(1, 0, false);
+    ctx.clearstartofline(Colour(4));
+    let got: Vec<_> = (0..4)
+        .map(|x| {
+            let c = ctx.screen.grid.view_get_cell(x, 0);
+            (
+                c.data.bytes().to_vec(),
+                c.bg,
+                c.flags.contains(GridCellFlags::PADDING),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (b" ".to_vec(), Colour(4), false),
+            (b" ".to_vec(), Colour(4), false),
+            (b" ".to_vec(), Colour(2), false),
+            (b"z".to_vec(), Colour::DEFAULT, false),
+        ]
+    );
+    ctx.finish();
+
+    let mut scr = screen(6, &mut registry);
+    scr.grid.view_set_cell(0, 0, &wide);
+    scr.grid.view_set_padding(1, 0, wide.bg);
+    scr.grid.view_set_cell(2, 0, &cell("a", 1));
+    scr.grid.view_set_cell(0, 1, &cell("b", 1));
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut scr,
+        &mut sink,
+        ScreenWritePolicy::default(),
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cursormove(1, 0, false);
+    ctx.clearendofscreen(Colour(4));
+    let c0 = ctx.screen.grid.view_get_cell(0, 0);
+    assert_eq!(c0.data.bytes(), b" ");
+    assert_eq!(c0.bg, Colour(2));
+    assert!(!c0.flags.contains(GridCellFlags::PADDING));
+    assert_eq!(ctx.screen.grid.view_get_cell(1, 0).bg, Colour(4));
+    assert_eq!(ctx.screen.grid.view_get_cell(0, 1).data.bytes(), b" ");
+    assert_eq!(ctx.screen.grid.view_get_cell(0, 1).bg, Colour(4));
+    ctx.finish();
+
+    let mut scr = screen(6, &mut registry);
+    scr.grid.view_set_cell(0, 0, &cell("a", 1));
+    let mut tab4 = DEFAULT_CELL;
+    tab4.set_tab(4);
+    tab4.bg = Colour(3);
+    scr.grid.view_set_cell(0, 1, &tab4);
+    for x in 1..4 {
+        scr.grid.view_set_padding(x, 1, tab4.bg);
+    }
+    scr.grid.view_set_cell(4, 1, &cell("z", 1));
+    let mut sink = RecordingSink::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut scr,
+        &mut sink,
+        ScreenWritePolicy::default(),
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.cursormove(1, 1, false);
+    ctx.clearstartofscreen(Colour(4));
+    assert_eq!(ctx.screen.grid.view_get_cell(0, 0).data.bytes(), b" ");
+    assert_eq!(ctx.screen.grid.view_get_cell(0, 0).bg, Colour(4));
+    let got: Vec<_> = (0..5)
+        .map(|x| {
+            let c = ctx.screen.grid.view_get_cell(x, 1);
+            (
+                c.data.bytes().to_vec(),
+                c.bg,
+                c.flags
+                    .intersects(GridCellFlags::PADDING | GridCellFlags::TAB),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (b" ".to_vec(), Colour(4), false),
+            (b" ".to_vec(), Colour(4), false),
+            (b" ".to_vec(), Colour(3), false),
+            (b" ".to_vec(), Colour(3), false),
+            (b"z".to_vec(), Colour::DEFAULT, false),
+        ]
+    );
+    ctx.finish();
+}
+
+#[test]
 fn pending_wrap_and_nowrap_wide_rejection_match_cell_rules() {
     let mut registry = HyperlinkRegistry::new();
     let mut screen = screen(4, &mut registry);
