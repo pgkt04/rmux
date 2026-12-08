@@ -473,6 +473,13 @@ fn apply_input(
             // tty-keys.c:830-836
             if bg_changed {
                 crate::client::theme::update_theme_colours(server, id);
+                let Server { clients, tparm, .. } = server;
+                if let Some(tty) = clients.get_mut(id).and_then(|c| c.tty.as_mut())
+                    && tty.flags().contains(TtyFlags::OPENED)
+                {
+                    tty.invalidate(tparm);
+                }
+                crate::server::operations::server_redraw_client(server, id);
             }
             if let Some(session) = server.clients.get(id).and_then(|c| c.session) {
                 session_theme_changed(server, Some(session));
@@ -599,6 +606,155 @@ mod tests {
                 .unwrap()
                 .flags
                 .contains(ClientFlags::UTF8)
+        );
+    }
+
+    #[test]
+    fn osc11_background_change_invalidates_tty_and_redraws_client() {
+        use rmux_tty::keys::{Recognition, parse_colour_response};
+        use rmux_tty::term::terminfo::CapList;
+        use rmux_tty::tty::TtyOptions;
+        use rmux_util::bytes::ByteString;
+
+        let mut server = Server::new();
+        let (_master, slave, _) = rmux_sys::pty::openpty().unwrap();
+        let tio = rmux_sys::TermiosState::get(slave.as_fd()).unwrap();
+        let mut tty = Tty::new(slave, tio, TtyHostInfo::default());
+        tty.set_size(80, 24, 0, 0);
+        let caps: CapList = [
+            "am=1",
+            "clear=C",
+            "cup=<p%p1%d,%p2%d>",
+            "csr=<r%p1%d,%p2%d>",
+            "sgr0=Z",
+        ]
+        .iter()
+        .map(|s| ByteString::from(*s))
+        .collect();
+        tty.open(
+            &mut server.tparm,
+            b"fixture",
+            &caps,
+            &TtyOptions::default(),
+            None,
+        )
+        .unwrap();
+        tty.flags_mut().insert(TtyFlags::STARTED);
+        let initial_out = tty.out_len();
+        let mut client = Client::new(None, (0, 0));
+        client.tty = Some(tty);
+        let id = server.clients.insert(client).unwrap();
+
+        let Recognition::Complete(_, fg_reply) =
+            parse_colour_response(b"\x1b]10;rgb:ffff/ffff/ffff\x07")
+        else {
+            panic!("expected OSC 10 reply");
+        };
+        apply_input(&mut server, id, Owned::Colour(fg_reply), None);
+        assert!(
+            !server
+                .clients
+                .get(id)
+                .unwrap()
+                .flags
+                .intersects(ClientFlags::ALLREDRAWFLAGS)
+        );
+        assert_eq!(
+            server
+                .clients
+                .get(id)
+                .unwrap()
+                .tty
+                .as_ref()
+                .unwrap()
+                .out_len(),
+            initial_out
+        );
+
+        let Recognition::Complete(_, bg_reply) =
+            parse_colour_response(b"\x1b]11;rgb:1111/2222/3333\x07")
+        else {
+            panic!("expected OSC 11 reply");
+        };
+        apply_input(&mut server, id, Owned::Colour(bg_reply), None);
+        assert!(
+            server
+                .clients
+                .get(id)
+                .unwrap()
+                .flags
+                .contains(ClientFlags::ALLREDRAWFLAGS)
+        );
+        let invalidated_out = server
+            .clients
+            .get(id)
+            .unwrap()
+            .tty
+            .as_ref()
+            .unwrap()
+            .out_len();
+        assert!(invalidated_out > initial_out);
+
+        server
+            .clients
+            .get_mut(id)
+            .unwrap()
+            .flags
+            .remove(ClientFlags::ALLREDRAWFLAGS);
+        apply_input(&mut server, id, Owned::Colour(bg_reply), None);
+        assert!(
+            !server
+                .clients
+                .get(id)
+                .unwrap()
+                .flags
+                .intersects(ClientFlags::ALLREDRAWFLAGS)
+        );
+        assert_eq!(
+            server
+                .clients
+                .get(id)
+                .unwrap()
+                .tty
+                .as_ref()
+                .unwrap()
+                .out_len(),
+            invalidated_out
+        );
+
+        server
+            .clients
+            .get_mut(id)
+            .unwrap()
+            .tty
+            .as_mut()
+            .unwrap()
+            .flags_mut()
+            .remove(TtyFlags::OPENED);
+        let Recognition::Complete(_, bg_reply2) =
+            parse_colour_response(b"\x1b]11;rgb:4444/5555/6666\x07")
+        else {
+            panic!("expected OSC 11 reply");
+        };
+        apply_input(&mut server, id, Owned::Colour(bg_reply2), None);
+        assert!(
+            server
+                .clients
+                .get(id)
+                .unwrap()
+                .flags
+                .contains(ClientFlags::ALLREDRAWFLAGS)
+        );
+        assert_eq!(
+            server
+                .clients
+                .get(id)
+                .unwrap()
+                .tty
+                .as_ref()
+                .unwrap()
+                .out_len(),
+            invalidated_out
         );
     }
 }
