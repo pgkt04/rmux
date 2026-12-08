@@ -765,6 +765,59 @@ fn bold_fg_palette_uses_bright_entry_before_dim() {
 }
 
 #[test]
+fn underline_palette_applied_before_last_cell_check() {
+    let (mut tty, _master, mut state) = fixture();
+    tty.term_mut()
+        .apply(b"Setulc=<u%p1%d>", false, TtyTermFlags(0));
+    tty.host.theme_colours[0] = Colour::rgb(4, 5, 6).0;
+
+    let mut palette = ColourPalette::new();
+    palette.set(3, Colour::rgb(1, 2, 3));
+    palette.set(2, Colour(ColourFlags::THEME.bits() as i32));
+    let style = crate::draw::TtyStyleCtx {
+        defaults: &DEFAULT_CELL,
+        palette: Some(&palette),
+        dim: 0,
+        hyperlinks: None,
+    };
+
+    let gc = GridCell {
+        us: Colour(3),
+        ..DEFAULT_CELL
+    };
+    tty.attributes(&mut state, &gc, Some(&style));
+    assert_eq!(bytes(&mut tty), b"<u66051>");
+    assert_eq!(tty.last_cell.us, Colour::rgb(1, 2, 3));
+
+    tty.cell.us = Colour::DEFAULT;
+    tty.attributes(&mut state, &gc, Some(&style));
+    assert!(bytes(&mut tty).is_empty());
+    assert_eq!(tty.cell.us, Colour::DEFAULT);
+
+    let theme_gc = GridCell {
+        us: Colour(2),
+        ..DEFAULT_CELL
+    };
+    tty.attributes(&mut state, &theme_gc, Some(&style));
+    assert_eq!(bytes(&mut tty), b"<u263430>");
+    assert_eq!(tty.last_cell.us, Colour::rgb(4, 5, 6));
+
+    tty.cell.us = Colour::DEFAULT;
+    tty.attributes(&mut state, &theme_gc, Some(&style));
+    assert!(bytes(&mut tty).is_empty());
+    assert_eq!(tty.cell.us, Colour::DEFAULT);
+
+    let nopalette_gc = GridCell {
+        us: Colour(3),
+        flags: GridCellFlags::NOPALETTE,
+        ..DEFAULT_CELL
+    };
+    tty.attributes(&mut state, &nopalette_gc, Some(&style));
+    assert_eq!(bytes(&mut tty), b"<a3>");
+    assert_eq!(tty.last_cell.us, Colour(3));
+}
+
+#[test]
 fn colour_downgrade_tables_palette_theme_and_fallback() {
     let (mut tty, _master, mut state) = fixture();
     for colours in [8, 16, 256] {
