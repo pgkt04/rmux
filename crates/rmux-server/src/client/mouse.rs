@@ -148,6 +148,7 @@ impl MouseDragAction {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MouseDragState {
     pub flag: u32,
+    pub status: bool,
     pub x: u32,
     pub y: u32,
     pub scrolling: bool,
@@ -271,6 +272,10 @@ pub fn classify(
             if m.x == m.lx && m.y == m.ly {
                 out.kind = MouseType::Unknown;
                 return out;
+            }
+            if drag.status {
+                out.x = drag.x;
+                out.y = drag.y;
             }
             log_debug!("drag update at {},{}", out.x, out.y);
         } else {
@@ -731,6 +736,9 @@ pub fn check_mouse(server: &mut Server, id: ClientId, event: &mut KeyEvent) -> K
             }
         }
         c.flags = typing.flags;
+        if typing.kind == MouseType::Drag && c.drag.flag == 0 {
+            c.drag.status = false;
+        }
     }
     let MouseTyping {
         mut kind,
@@ -763,6 +771,12 @@ pub fn check_mouse(server: &mut Server, id: ClientId, event: &mut KeyEvent) -> K
         && y >= target.status_at as u32
         && y < target.status_at as u32 + target.status_lines
     {
+        if kind == MouseType::Drag
+            && let Some(c) = server.clients.get_mut(id)
+            && c.drag.flag == 0
+        {
+            c.drag.status = true;
+        }
         let range = server
             .clients
             .get(id)
@@ -1045,13 +1059,18 @@ pub fn check_mouse(server: &mut Server, id: ClientId, event: &mut KeyEvent) -> K
          * where the user grabbed.
          */
         if c.drag.flag == 0 {
-            c.drag.x = px;
-            c.drag.y = py;
+            if c.drag.status {
+                c.drag.x = x;
+                c.drag.y = y;
+            } else {
+                c.drag.x = px;
+                c.drag.y = py;
+            }
         }
         c.drag.flag = MouseButtonBits(b).buttons() + 1;
+        let drag_status = c.drag.status;
 
-        /* Only change pane if not already dragging a pane border. */
-        if lwp.is_none() {
+        if !drag_status && lwp.is_none() {
             let active = window_get_active_at(server, w, px, py);
             if let Some(c) = server.clients.get_mut(id) {
                 c.drag.last_pane = active;
@@ -1466,5 +1485,126 @@ mod tests {
             key.0 & rmux_util::key::KeyMasks::KEY,
             KeyCode::mouse(KeyCodeType::Mousedown, 1, MouseLocation::Pane).0
         );
+    }
+
+    fn mouse_fixture() -> (Server, ClientId, PaneId) {
+        use std::os::fd::AsFd;
+
+        let mut server = Server::new();
+        let options = server.options.create(Some(server.options.global_s));
+        let s = crate::model::session::session_create(
+            &mut server,
+            crate::model::session::SessionCreate {
+                name: Some(b"mouse".to_vec()),
+                prefix: None,
+                cwd: b"/tmp".to_vec(),
+                environment: crate::options::environment::Environment::default(),
+                options,
+                termios: None,
+            },
+        );
+        server.sessions.get_mut(s).unwrap().statuslines = 1;
+        server.sessions.get_mut(s).unwrap().statusat = 1;
+        let w = crate::model::window::window_create(&mut server, 80, 23, 12, 20).unwrap();
+        let p = crate::model::window::window_add_pane(
+            &mut server,
+            w,
+            None,
+            10,
+            crate::model::spawn::SpawnFlags::default(),
+        )
+        .unwrap();
+        crate::model::window::window_set_active_pane(&mut server, w, p, false).unwrap();
+        crate::layout::init(&mut server, w, p);
+        crate::model::session::session_attach(&mut server, s, w, 0).unwrap();
+        crate::model::session::session_select(&mut server, s, 0);
+
+        let (_master, slave, _) = rmux_sys::pty::openpty().unwrap();
+        let tio = rmux_sys::TermiosState::get(slave.as_fd()).unwrap();
+        let mut tty = rmux_tty::tty::Tty::new(slave, tio, rmux_tty::tty::TtyHostInfo::default());
+        tty.set_size(80, 24, 0, 0);
+        tty.set_window_offset(false, 0, 0, 80, 23);
+        let mut client = crate::client::Client::new(None, (0, 0));
+        client.session = Some(s);
+        client.tty = Some(tty);
+        let cid = server.clients.insert(client).unwrap();
+        (server, cid, p)
+    }
+
+    #[test]
+    fn status_line_drag_stays_on_status_line() {
+        let (mut server, cid, pane) = mouse_fixture();
+
+        let mut start = KeyEvent::new(MOUSE);
+        start.mouse = MouseEvent {
+            x: 5,
+            y: 20,
+            b: 32,
+            lx: 5,
+            ly: 23,
+            lb: 0,
+            sgr_type: b' ',
+            sgr_b: 0,
+        };
+        let key_start = check_mouse(&mut server, cid, &mut start);
+        assert_eq!(
+            key_start,
+            KeyCode::mouse(KeyCodeType::Mousedrag, 1, MouseLocation::StatusDefault)
+        );
+        let drag = server.clients.get(cid).unwrap().drag;
+        assert_eq!((drag.x, drag.y), (5, 23));
+        assert_eq!(drag.last_pane, None);
+
+        let mut update = KeyEvent::new(MOUSE);
+        update.mouse = MouseEvent {
+            x: 5,
+            y: 10,
+            b: 32,
+            lx: 5,
+            ly: 20,
+            lb: 32,
+            sgr_type: b' ',
+            sgr_b: 0,
+        };
+        let key_update = check_mouse(&mut server, cid, &mut update);
+        assert_eq!(
+            key_update,
+            KeyCode::mouse(KeyCodeType::Mousedrag, 1, MouseLocation::StatusDefault)
+        );
+        assert_eq!(update.target.pane, None);
+        assert_eq!(server.clients.get(cid).unwrap().drag.last_pane, None);
+
+        let mut release = KeyEvent::new(MOUSE);
+        release.mouse = MouseEvent {
+            x: 5,
+            y: 10,
+            b: 3,
+            lx: 5,
+            ly: 10,
+            lb: 0,
+            sgr_type: b' ',
+            sgr_b: 0,
+        };
+        let _ = check_mouse(&mut server, cid, &mut release);
+
+        let mut pane_drag = KeyEvent::new(MOUSE);
+        pane_drag.mouse = MouseEvent {
+            x: 6,
+            y: 6,
+            b: 32,
+            lx: 4,
+            ly: 6,
+            lb: 0,
+            sgr_type: b' ',
+            sgr_b: 0,
+        };
+        let key_pane = check_mouse(&mut server, cid, &mut pane_drag);
+        assert_eq!(
+            key_pane,
+            KeyCode::mouse(KeyCodeType::Mousedrag, 1, MouseLocation::Pane)
+        );
+        let drag = server.clients.get(cid).unwrap().drag;
+        assert_eq!((drag.x, drag.y), (4, 6));
+        assert_eq!(drag.last_pane, Some(pane));
     }
 }
