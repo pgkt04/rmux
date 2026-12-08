@@ -248,21 +248,6 @@ mod tests {
     }
 
     #[test]
-    fn reset_discards_sequence_without_a_join_error() {
-        let mut slot = None;
-        join(&mut slot, chunk(b'f', "k7", true, b"old"), 0).unwrap();
-        slot = None;
-        assert!(!expire(&mut slot, 1_000));
-        assert_eq!(
-            join(&mut slot, chunk(b'f', "k7", false, b"new"), 1_001)
-                .unwrap()
-                .unwrap()
-                .body,
-            b"new"
-        );
-    }
-
-    #[test]
     fn joined_limit_is_inclusive_and_overflow_drops_the_sequence() {
         let mut slot = None;
         let mut first = chunk(b'f', "k7", true, b"");

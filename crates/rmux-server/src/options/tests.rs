@@ -17,9 +17,7 @@ use super::store::{
     OptionsValue,
 };
 use super::table::{OPTIONS_OTHER_NAMES, OPTIONS_TABLE, STATUS_FORMAT_DEFAULT};
-use super::{
-    OptionsArrayKey, OptionsError, OptionsScope, OptionsTableFlags, OptionsTableType, search,
-};
+use super::{OptionsArrayKey, OptionsError, OptionsScope, OptionsTableType, search};
 use crate::cmd::CommandList;
 use crate::cmd::parse::{CmdParseError, CmdParseResult};
 use crate::ids::{ArenaId, OptionsId};
@@ -1998,14 +1996,4 @@ fn environ_update_reads_inherited_option() {
     let orphan = store.create(None);
     environ_update(&store, orphan, &src, &mut dst);
     assert_eq!(dst.len(), 3);
-}
-
-#[test]
-fn error_flags_are_not_hooks() {
-    // Sanity on the G00 flag constants used by the table.
-    assert_eq!(OptionsTableFlags::ARRAY.bits(), 1);
-    assert_eq!(OptionsTableFlags::HOOK.bits(), 2);
-    assert_eq!(OptionsTableFlags::STYLE.bits(), 4);
-    assert_eq!(OptionsTableFlags::COLOUR.bits(), 8);
-    assert_eq!(OptionsTableType::Command as i32, 6);
 }

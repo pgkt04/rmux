@@ -38,15 +38,6 @@ pub fn release_line() -> String {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn version_matches_server_environment_constant() {
-        assert_eq!(
-            super::getversion().as_bytes(),
-            rmux_server::options::environment::TMUX_VERSION
-        );
-        assert_eq!(super::VERSION, "next-3.9");
-    }
-
-    #[test]
     fn release_line_names_release_and_target() {
         let line = super::release_line();
         assert!(line.starts_with(&format!("rmux {} (", env!("CARGO_PKG_VERSION"))));

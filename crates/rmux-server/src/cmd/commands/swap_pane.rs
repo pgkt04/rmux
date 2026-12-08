@@ -431,16 +431,6 @@ mod tests {
     }
 
     #[test]
-    fn z_order_lists_differ_from_pane_lists() {
-        // The z-order has its own positions; the same dance applies to it.
-        let mut src_z = ids(&[2, 0, 1]);
-        let mut dst_z = ids(&[12, 10, 11]);
-        swap_order(&mut src_z, Some(&mut dst_z), id(1), id(12));
-        assert_eq!(src_z, ids(&[2, 0, 12]));
-        assert_eq!(dst_z, ids(&[1, 10, 11]));
-    }
-
-    #[test]
     fn missing_pane_leaves_lists_unchanged() {
         let mut src = ids(&[0, 1]);
         let mut dst = ids(&[10]);

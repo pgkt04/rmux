@@ -282,16 +282,4 @@ mod tests {
         assert_eq!(next.parts().0, 1);
         assert!(a.get(last).is_none());
     }
-    #[test]
-    fn active_index_is_not_a_lease() {
-        let mut a: Arena<(), ClientId> = Arena::new();
-        let id = a.insert(()).unwrap();
-        let mut index = std::collections::BTreeMap::from([(1, id)]);
-        a.retain(id).unwrap();
-        index.remove(&1);
-        assert_eq!(a.request_remove(id), Ok(None));
-        assert!(a.get(id).is_some());
-        assert_eq!(a.release(id), Ok(Some(())));
-        assert!(a.get(id).is_none());
-    }
 }

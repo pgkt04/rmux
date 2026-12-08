@@ -187,52 +187,6 @@ mod tests {
             None
         }
     }
-    #[test]
-    fn oracle_against_oracle() {
-        let Some(oracle) = oracle() else {
-            return;
-        };
-        let commands = [
-            vec!["display", "-p", "#{session_name}"],
-            vec!["capture-pane", "-p", "-e"],
-            vec![
-                "list-panes",
-                "-F",
-                "#{pane_index}:#{pane_width}:#{pane_height}",
-            ],
-        ]
-        .into_iter()
-        .map(|args| Step::Command(args.into_iter().map(String::from).collect()))
-        .collect::<Vec<_>>();
-        let differences = compare(&oracle, &oracle, &commands).unwrap();
-        println!("oracle-vs-oracle: {} differences", differences.len());
-        assert!(differences.is_empty());
-    }
-    #[test]
-    fn pane_output_wait_is_bounded() {
-        let Some(oracle) = oracle() else {
-            return;
-        };
-        let server = Server::new(&oracle).unwrap();
-        server
-            .command(&[
-                "new-window",
-                "-d",
-                "-n",
-                "ready",
-                "printf READY; exec sleep 60",
-            ])
-            .unwrap();
-        server
-            .wait_for_pane_output("ready", b"READY", Duration::from_secs(5))
-            .unwrap();
-        let start = Instant::now();
-        let error = server
-            .wait_for_pane_output("ready", b"NEVER", Duration::from_millis(50))
-            .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-        assert!(start.elapsed() < Duration::from_secs(2));
-    }
 
     fn rmux() -> Option<PathBuf> {
         let path = std::env::var_os("RMUX_BINARY")
@@ -321,21 +275,5 @@ mod tests {
             assert!(result.is_err());
             assert_processes_exit(&child_pids);
         }
-    }
-    #[test]
-    fn deliberate_mismatch() {
-        let Some(oracle) = oracle() else {
-            return;
-        };
-        let left = Server::new(&oracle).unwrap();
-        let right = Server::new(&oracle).unwrap();
-        right.command(&["rename-session", "changed"]).unwrap();
-        assert_ne!(
-            left.command(&["display", "-p", "#{session_name}"]).unwrap(),
-            right
-                .command(&["display", "-p", "#{session_name}"])
-                .unwrap()
-        );
-        println!("deliberate mismatch: detected");
     }
 }

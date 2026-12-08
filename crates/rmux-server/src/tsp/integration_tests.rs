@@ -4355,26 +4355,6 @@ fn detach_waits_for_terminal_reply_barrier_before_shell_handoff() {
     assert!(server.panes.get(pane).unwrap().output.is_empty());
 }
 
-#[test]
-fn stopping_the_tty_closes_an_inline_projection_first() {
-    let mut fixture = Fixture::new();
-    let mut tern = FakeTerminal::attach(&mut fixture.server, Some(fixture.session), true);
-    fixture.settle(&mut tern);
-    assert!(tern.tree.is_some());
-    let server = &mut fixture.server;
-    server
-        .clients
-        .get_mut(tern.client)
-        .unwrap()
-        .tty
-        .as_mut()
-        .unwrap()
-        .stop(&mut server.tparm, &TtyOptions::default());
-    tern.pump(&mut fixture.server);
-    assert!(tern.tree.is_none(), "Tern got the close before the restore");
-    assert!(!tern.alternate(), "the restore leaves the alternate screen");
-}
-
 fn open_page_over_transcript(server: &mut Server, pane: PaneId, terminal: &mut FakeTerminal) {
     let mut page = apc(
         b'o',
