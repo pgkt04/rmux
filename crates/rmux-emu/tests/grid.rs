@@ -648,7 +648,7 @@ fn string_cells_hyperlinks_end_close_and_limits() {
         out,
         b"\x1b]8;id=i;http://x/\x1b\\a\x1b]8;id=i;http://x/\x1b\\\x1b]8;;\x1b\\".to_vec()
     );
-    assert_eq!(last.link, id);
+    assert_eq!(last.link, HyperlinkId::NONE);
     let out = gd.string_cells(
         0,
         1,
@@ -680,6 +680,65 @@ fn string_cells_hyperlinks_end_close_and_limits() {
         b"\x1b[0ma".to_vec(),
         "no hyperlink store: no link sequences"
     );
+}
+
+#[test]
+fn string_cells_reopens_hyperlink_on_next_line() {
+    let mut registry = HyperlinkRegistry::new();
+    let store = registry.create().unwrap();
+    let id = registry
+        .put(&store, b"http://example.com/", Some(b"k"))
+        .unwrap();
+    let mut gd = Grid::new(4, 2, 0);
+    gd.set_cell(
+        0,
+        0,
+        &GridCell {
+            link: id,
+            ..ch("a", 1)
+        },
+    );
+    gd.set_cell(
+        0,
+        1,
+        &GridCell {
+            link: id,
+            ..ch("b", 1)
+        },
+    );
+    let mut last = DEFAULT_CELL;
+    let flags = GridStringFlags::WITH_SEQUENCES | GridStringFlags::TRIM_SPACES;
+    let line0 = gd.string_cells(
+        0,
+        0,
+        4,
+        &mut StringCellsCtx {
+            last: Some(&mut last),
+            flags,
+            hyperlinks: Some((&registry, &store)),
+        },
+    );
+    assert_eq!(
+        line0,
+        b"\x1b]8;id=k;http://example.com/\x1b\\a\x1b]8;id=k;http://example.com/\x1b\\\x1b]8;;\x1b\\"
+    );
+    assert_eq!(last.link, HyperlinkId::NONE);
+
+    let line1 = gd.string_cells(
+        0,
+        1,
+        4,
+        &mut StringCellsCtx {
+            last: Some(&mut last),
+            flags,
+            hyperlinks: Some((&registry, &store)),
+        },
+    );
+    assert_eq!(
+        line1,
+        b"\x1b]8;id=k;http://example.com/\x1b\\b\x1b]8;id=k;http://example.com/\x1b\\\x1b]8;;\x1b\\"
+    );
+    assert_eq!(last.link, HyperlinkId::NONE);
 }
 
 #[test]
