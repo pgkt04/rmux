@@ -6,7 +6,7 @@ use crate::cmd::hooks::{self, MonitorSpec};
 use crate::cmd::metadata::{CMD_SET_HOOK, CMD_SET_WINDOW_OPTION};
 use crate::cmd::queue::CmdReturn;
 use crate::format;
-use crate::ids::{HooksMonitorId, QueueItemId, WindowId};
+use crate::ids::{HooksMonitorId, OptionsId, QueueItemId, WindowId};
 use crate::model::monitor::{MonitorFlags, MonitorType, monitor_parse};
 use crate::options::push::push_changes;
 use crate::options::scope::{OptionsScopeFlags, OptionsScopeTarget, scope_from_name};
@@ -97,10 +97,10 @@ fn with_store<R>(
     result
 }
 
-/// `options_push_changes(name)` plus the server-side application of the
+/// `options_push_changes(oo, name)` plus the server-side application of the
 /// resulting change list.
-fn push(server: &mut Server, name: &[u8]) {
-    let changes = push_changes(name);
+fn push(server: &mut Server, oo: OptionsId, name: &[u8]) {
+    let changes = push_changes(oo, name);
     crate::server::run::apply_option_changes(server, changes);
 }
 
@@ -215,7 +215,7 @@ fn hook_monitor(server: &mut Server, args: &Args, item: QueueItemId, window: boo
             with_store(server, |store, ctx, _| {
                 store.set_string(oo, &name, false, &value, ctx.parser);
             });
-            push(server, &name);
+            push(server, oo, &name);
         }
     }
 
@@ -414,7 +414,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
         }
     }
 
-    push(server, name);
+    push(server, oo, name);
     CmdReturn::Normal
 }
 

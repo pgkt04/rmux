@@ -121,11 +121,6 @@ impl AlertQueue {
         host.set_window_flags(window, flags);
         host.reset_silence_timer(window);
     }
-    pub fn reset_all(host: &mut impl AlertHost, windows: impl IntoIterator<Item = WindowId>) {
-        for window in windows {
-            Self::reset(host, window);
-        }
-    }
     pub fn queue(&mut self, host: &mut impl AlertHost, window: WindowId, flags: WindowFlags) {
         Self::reset(host, window);
         let mut pending = host.window_flags(window);
@@ -393,9 +388,8 @@ pub fn alerts_check_session(server: &mut super::state::Server, session: SessionI
         .collect();
     check_session(server, windows);
 }
-pub fn alerts_reset_all(server: &mut super::state::Server) {
-    let windows: Vec<_> = server.window_ids.values().copied().collect();
-    AlertQueue::reset_all(server, windows);
+pub fn alerts_reset(server: &mut super::state::Server, window: WindowId) {
+    AlertQueue::reset(server, window);
 }
 
 #[cfg(test)]
