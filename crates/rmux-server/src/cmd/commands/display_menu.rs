@@ -69,10 +69,15 @@ fn position(
 ) -> (u32, u32) {
     let fs = item_target(server, item);
     let tc = item_target_client(server, item).expect("resolved target client");
-    let w = server
-        .windows
-        .get(fs.w.expect("resolved window"))
-        .expect("target window");
+    let mouse = item_event(server, item).mouse;
+    let window_id = if mouse.valid {
+        crate::ui::styles::client_window(server, tc)
+            .or(fs.w)
+            .expect("resolved window")
+    } else {
+        fs.w.expect("resolved window")
+    };
+    let w = server.windows.get(window_id).expect("target window");
     let p = server
         .panes
         .get(fs.wp.expect("resolved pane"))
@@ -88,7 +93,6 @@ fn position(
         p.sy,
     );
     let (_, ox, oy, _, viewport_height) = crate::client::lifecycle::window_offset(server, tc);
-    let mouse = item_event(server, item).mouse;
     let max_y = i64::from(sy.saturating_sub(height));
     let h = i64::from(height);
     let ww = i64::from(width);
@@ -575,5 +579,115 @@ mod tests {
         assert_eq!((exit_policy(1, false), exit_policy(1, true)), (0, 0));
         assert_eq!((exit_policy(2, false), exit_policy(2, true)), (2, 4));
         assert_eq!((exit_policy(3, false), exit_policy(3, true)), (2, 4));
+    }
+
+    #[test]
+    fn mouse_menu_opens_on_current_window_with_target_window_styles() {
+        let mut server = Server::new();
+        let s_opts = server.options.create(Some(server.options.global_s));
+        let s = crate::model::session::session_create(
+            &mut server,
+            crate::model::session::SessionCreate {
+                name: Some(b"menu".to_vec()),
+                prefix: None,
+                cwd: b"/tmp".to_vec(),
+                environment: crate::options::environment::Environment::default(),
+                options: s_opts,
+                termios: None,
+            },
+        );
+
+        let w0 = window::window_create(&mut server, 80, 24, 12, 20).unwrap();
+        let p0 = window::window_add_pane(&mut server, w0, None, 10, SpawnFlags::default()).unwrap();
+        window::window_set_active_pane(&mut server, w0, p0, false).unwrap();
+        layout::init(&mut server, w0, p0);
+        let _wl0 = crate::model::session::session_attach(&mut server, s, w0, 0).unwrap();
+
+        let w1 = window::window_create(&mut server, 40, 12, 12, 20).unwrap();
+        let p1 = window::window_add_pane(&mut server, w1, None, 10, SpawnFlags::default()).unwrap();
+        window::window_set_active_pane(&mut server, w1, p1, false).unwrap();
+        layout::init(&mut server, w1, p1);
+        let wl1 = crate::model::session::session_attach(&mut server, s, w1, 1).unwrap();
+
+        crate::model::session::session_select(&mut server, s, 0);
+
+        let o0 = server.windows.get(w0).unwrap().options;
+        set_string(&mut server, o0, b"menu-style", b"fg=green");
+        let o1 = server.windows.get(w1).unwrap().options;
+        set_string(&mut server, o1, b"menu-style", b"fg=red");
+        server
+            .options
+            .set_number_value(o1, b"menu-border-lines", BoxLines::Double as i64);
+
+        let mut client = crate::client::Client::new(None, (0, 0));
+        client.session = Some(s);
+        client.tty_sx = 80;
+        client.tty_sy = 24;
+        let tc = server.clients.insert(client).unwrap();
+
+        let target = find::from_winlink(&server, wl1, CmdFindFlags::default());
+        let batch = server
+            .queue
+            .get_callback("menu-test", Box::new(|_, _| CmdReturn::Normal))
+            .unwrap();
+        let item = batch.items[0];
+        let queued = server.queue.items.get_mut(item).unwrap();
+        queued.target = target;
+        queued.target_client = Some(tc);
+        let state = queued.state;
+        server.queue.states.get_mut(state).unwrap().event.mouse = find::MouseInput {
+            valid: true,
+            session: Some(s),
+            window: Some(w1),
+            x: 50,
+            y: 23,
+            status_at: 23,
+            status_lines: 1,
+            ..Default::default()
+        };
+
+        let list = crate::cmd::parse::from_string(
+            &mut server,
+            b"display-menu -x 50 -y 15 \"Item\" i \"nop\"",
+            &mut crate::cmd::parse::CmdParseInput::default(),
+        )
+        .unwrap();
+        let cmd = &list.commands[0];
+        assert_eq!(execute_menu(&mut server, cmd, item), CmdReturn::Normal);
+
+        assert!(server.windows.get(w0).unwrap().menu.is_some());
+        assert!(server.windows.get(w1).unwrap().menu.is_none());
+
+        menu::menu_update(&mut server, w0);
+        let md = server.windows.get(w0).unwrap().menu.as_ref().unwrap();
+        assert_eq!((menu::menu_x(md), menu::menu_y(md)), (50, 12));
+        let cell = menu::menu_screen(md).grid.view_get_cell(1, 1);
+        assert_eq!(cell.fg, rmux_emu::colour::Colour::from_raw(1));
+
+        server
+            .queue
+            .states
+            .get_mut(state)
+            .unwrap()
+            .event
+            .mouse
+            .valid = false;
+        assert_eq!(execute_menu(&mut server, cmd, item), CmdReturn::Normal);
+        assert!(server.windows.get(w1).unwrap().menu.is_some());
+
+        set_string(
+            &mut server,
+            o0,
+            b"menu-style",
+            b"#{?session_name,fg=blue,fg=green}",
+        );
+        assert_eq!(
+            crate::model::session::session_detach(&mut server, s, wl1),
+            crate::model::session::DetachOutcome::Detached
+        );
+        menu::menu_update(&mut server, w0);
+        let md = server.windows.get(w0).unwrap().menu.as_ref().unwrap();
+        let cell = menu::menu_screen(md).grid.view_get_cell(1, 1);
+        assert_eq!(cell.fg, rmux_emu::colour::Colour::from_raw(2));
     }
 }
