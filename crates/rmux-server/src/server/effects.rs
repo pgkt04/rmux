@@ -788,7 +788,7 @@ fn input_action(server: &mut Server, action: InputAction) -> io::Result<()> {
                             .clients
                             .get(client)
                             .is_none_or(|c| c.flags.contains(ClientFlags::DEAD)),
-                        file_present: server.files.get(file).is_some(),
+                        file_present: server.pane_stdin_files.contains_key(&(pane, client, item)),
                         closed: notice == super::file::FileNotice::Done,
                         error: error != 0,
                     };

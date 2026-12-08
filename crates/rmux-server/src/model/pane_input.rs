@@ -415,7 +415,7 @@ pub fn pane_stdin_input(
     state: StdinReadState,
 ) -> Result<(), ModelError> {
     let StdinReadState {
-        client_dead,
+        client_dead: _,
         file_present,
         closed,
         error,
@@ -428,7 +428,29 @@ pub fn pane_stdin_input(
         .panes
         .get(input.pane)
         .is_some_and(|p| !p.flags.contains(PaneFlags::DESTROYED));
-    let result = if file_present && (!alive || client_dead) {
+    let result = if !file_present || closed || error {
+        input.finished = true;
+        if file_present && !alive && !input.cancelled {
+            input.cancelled = true;
+            action(
+                server,
+                InputAction::StdinCancel {
+                    pane: input.pane,
+                    client: input.client,
+                    item: input.item,
+                    exit_status: Some(1),
+                },
+            );
+        }
+        action(
+            server,
+            InputAction::StdinFinished {
+                client: input.client,
+                item: input.item,
+            },
+        );
+        Ok(())
+    } else if !alive {
         if !input.cancelled {
             input.cancelled = true;
             action(
@@ -437,20 +459,10 @@ pub fn pane_stdin_input(
                     pane: input.pane,
                     client: input.client,
                     item: input.item,
-                    exit_status: (!alive).then_some(1),
+                    exit_status: Some(1),
                 },
             );
         }
-        Ok(())
-    } else if !file_present || closed || error {
-        input.finished = true;
-        action(
-            server,
-            InputAction::StdinFinished {
-                client: input.client,
-                item: input.item,
-            },
-        );
         Ok(())
     } else {
         pane_parse_buffer(server, host, input.pane, buffer).map(|_| ())
@@ -1611,6 +1623,37 @@ mod tests {
                 .filter(|e| matches!(e, ModelEffect::Input(InputAction::StdinFinished { .. })))
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn dead_client_done_finishes_stdin_input() {
+        let mut s = Server::default();
+        let id = pane(&mut s);
+        let mut host = Host::default();
+        let mut stdin = PaneStdinInput::new(
+            id,
+            ClientId::from_parts(1, 0),
+            crate::ids::QueueItemId::from_parts(1, 0),
+        );
+        let mut buffer = Vec::new();
+        pane_stdin_input(
+            &mut s,
+            &mut host,
+            &mut stdin,
+            &mut buffer,
+            StdinReadState {
+                client_dead: true,
+                file_present: true,
+                closed: true,
+                error: true,
+            },
+        )
+        .unwrap();
+        assert!(
+            s.effects
+                .iter()
+                .any(|e| matches!(e, ModelEffect::Input(InputAction::StdinFinished { .. })))
         );
     }
 }

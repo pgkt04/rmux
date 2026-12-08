@@ -110,12 +110,13 @@ impl SourceFileState {
             server,
             client,
             &path,
-            Box::new(move |server, _file, notice, data, error| {
+            Box::new(move |server, file, notice, data, error| {
                 if notice != FileNotice::Done {
                     return;
                 }
+                let file_client = server.files.get(file).and_then(|f| f.client);
                 if let Some(state) = slot.take() {
-                    state.done(server, data, error);
+                    state.done(server, file_client, data, error);
                 }
             }),
         );
@@ -123,37 +124,45 @@ impl SourceFileState {
 
     /// `cmd_source_file_done` (`cmd-source-file.c:115-148`). Read errors only
     /// print; a configuration load failure sets `retval`.
-    fn done(mut self, server: &mut Server, data: &[u8], error: i32) {
+    fn done(mut self, server: &mut Server, file_client: Option<ClientId>, data: &[u8], error: i32) {
         let item = self.item;
-        if error != 0 {
-            let message = errno_message(error, &self.files[self.index]);
-            queue::error(server, item, &message);
-        } else if !data.is_empty() {
-            let target = item_target(server, item);
-            let mut cfg = CfgState::default();
-            let result = cfg.load_cfg_from_buffer(
-                server,
-                data,
-                &self.files[self.index],
-                self.client,
-                Some(self.after),
-                Some(&target),
-                self.flags,
-            );
-            server.cfg.causes.extend(cfg.causes);
-            match result {
-                Err(_) => self.retval = CmdReturn::Error,
-                Ok(Some(new_item)) => self.after = new_item,
-                Ok(None) => {}
+        let dead = file_client.is_some_and(|c| {
+            server
+                .clients
+                .get(c)
+                .is_some_and(|c| c.flags.contains(ClientFlags::DEAD))
+        });
+        if !dead {
+            if error != 0 {
+                let message = errno_message(error, &self.files[self.index]);
+                queue::error(server, item, &message);
+            } else if !data.is_empty() {
+                let target = item_target(server, item);
+                let mut cfg = CfgState::default();
+                let result = cfg.load_cfg_from_buffer(
+                    server,
+                    data,
+                    &self.files[self.index],
+                    self.client,
+                    Some(self.after),
+                    Some(&target),
+                    self.flags,
+                );
+                server.cfg.causes.extend(cfg.causes);
+                match result {
+                    Err(_) => self.retval = CmdReturn::Error,
+                    Ok(Some(new_item)) => self.after = new_item,
+                    Ok(None) => {}
+                }
+            }
+            self.index += 1;
+            if self.index < self.files.len() {
+                self.read_current(server);
+                return;
             }
         }
-        self.index += 1;
-        if self.index < self.files.len() {
-            self.read_current(server);
-        } else {
-            self.complete(server);
-            queue::continue_item(server, item);
-        }
+        self.complete(server);
+        queue::continue_item(server, item);
     }
 }
 
@@ -285,5 +294,57 @@ mod tests {
         assert_eq!(glob_errno(GlobError::NoMatch), libc::ENOENT);
         assert_eq!(glob_errno(GlobError::NoSpace), libc::ENOMEM);
         assert_eq!(glob_errno(GlobError::Other), libc::EINVAL);
+    }
+
+    #[test]
+    fn dead_client_cleans_up_source_file_state_and_leases() {
+        use crate::server::event_loop::LoopAction;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let mut server = Server::new();
+        server.cfg.finished = true;
+        let (left, _right) = UnixStream::pair().unwrap();
+        let client = crate::client::lifecycle::create(&mut server, left.into()).unwrap();
+        assert_eq!(server.clients.leases(client), Some(1));
+
+        let list =
+            crate::cmd::parse::CommandParser::parse_from_string(&mut server, b"source-file - -")
+                .unwrap();
+        let batch = server.queue.get_command(list, None).unwrap();
+        let item = queue::append(&mut server, Some(client), batch).unwrap();
+        assert_eq!(queue::next(&mut server, Some(client)), 0);
+        assert_eq!(server.clients.get(client).unwrap().source_file_depth, 1);
+        assert_eq!(server.files.arena.len(), 1);
+
+        server
+            .clients
+            .get_mut(client)
+            .unwrap()
+            .flags
+            .insert(ClientFlags::DEAD);
+        file::lost_client(&mut server, client);
+        let ready = server.event_loop.poll(Some(Duration::ZERO)).unwrap();
+        for event in ready {
+            if let LoopAction::FileDone(id) = event.action {
+                file::fire_done(&mut server, id);
+            }
+        }
+
+        assert!(server.files.arena.is_empty());
+        assert!(
+            !server
+                .queue
+                .items
+                .get(item)
+                .unwrap()
+                .flags
+                .contains(queue::QueueItemFlags::WAITING)
+        );
+        queue::next(&mut server, Some(client));
+        assert!(server.queue.items.is_empty());
+        assert_eq!(server.clients.get(client).unwrap().source_file_depth, 0);
+        assert_eq!(server.clients.leases(client), Some(1));
+        assert!(server.cfg.causes.is_empty());
     }
 }
