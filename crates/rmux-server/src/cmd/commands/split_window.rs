@@ -56,8 +56,6 @@ fn fail_cleanup(
     new_wp: Option<PaneId>,
     w: WindowId,
     is_floating: bool,
-    restore_zoom: bool,
-    flags: SpawnFlags,
 ) -> CmdReturn {
     if let Some(p) = new_wp {
         crate::client::mouse::remove_pane(server, p);
@@ -66,9 +64,7 @@ fn fail_cleanup(
         }
         let _ = window::window_remove_pane(server, w, p);
     }
-    if restore_zoom || !flags.contains(SpawnFlags::FLOATING) {
-        let _ = window::window_pop_zoom(server, w, true);
-    }
+    let _ = window::window_pop_zoom(server, w, true);
     CmdReturn::Error
 }
 
@@ -243,7 +239,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
                 item,
                 &concat(&[b"create pane failed: ", &spawn_cause(&cause)]),
             );
-            return fail_cleanup(server, None, w, is_floating, restore_zoom, flags);
+            return fail_cleanup(server, None, w, is_floating);
         }
     };
     let Some(new_options) = server.panes.get_mut(new_wp).map(|p| {
@@ -258,13 +254,13 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
         }
         p.options
     }) else {
-        return fail_cleanup(server, None, w, is_floating, restore_zoom, flags);
+        return fail_cleanup(server, None, w, is_floating);
     };
 
     if let Some(style) = args.get(b's') {
         if !set_pane_string(server, new_options, b"window-style", style) {
             queue::error(server, item, &concat(&[b"bad style: ", style]));
-            return fail_cleanup(server, Some(new_wp), w, is_floating, restore_zoom, flags);
+            return fail_cleanup(server, Some(new_wp), w, is_floating);
         }
         set_pane_string(server, new_options, b"window-active-style", style);
         if let Some(p) = server.panes.get_mut(new_wp) {
@@ -279,7 +275,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
                 item,
                 &concat(&[b"bad active border style: ", style]),
             );
-            return fail_cleanup(server, Some(new_wp), w, is_floating, restore_zoom, flags);
+            return fail_cleanup(server, Some(new_wp), w, is_floating);
         }
     }
     if let Some(style) = args.get(b'R') {
@@ -289,7 +285,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
                 item,
                 &concat(&[b"bad inactive border style: ", style]),
             );
-            return fail_cleanup(server, Some(new_wp), w, is_floating, restore_zoom, flags);
+            return fail_cleanup(server, Some(new_wp), w, is_floating);
         }
     }
     if args.has(b'B') != 0 {
@@ -333,14 +329,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
                 match pane::pane_start_input(server, new_wp, c, item, attached, dead) {
                     Err(cause) => {
                         queue::error(server, item, &spawn_cause(&cause));
-                        return fail_cleanup(
-                            server,
-                            Some(new_wp),
-                            w,
-                            is_floating,
-                            restore_zoom,
-                            flags,
-                        );
+                        return fail_cleanup(server, Some(new_wp), w, is_floating);
                     }
                     Ok(None) => input = false,
                     Ok(Some(_)) => {}
@@ -353,10 +342,8 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
         set_item_current(server, item, &current);
     }
 
-    if restore_zoom || (!flags.contains(SpawnFlags::FLOATING) && !modal) {
-        let _ = window::window_pop_zoom(server, w, true);
-        operations::server_redraw_window(server, w);
-    }
+    let _ = window::window_pop_zoom(server, w, true);
+    operations::server_redraw_window(server, w);
     operations::server_redraw_session(server, s);
 
     if mouse_resize {
@@ -520,5 +507,41 @@ mod tests {
         assert_eq!((g.sx, g.sy), (PANE_MINIMUM, PANE_MINIMUM));
         let g = resize_geometry(13, 8, 10, 5, true);
         assert_eq!((g.sx, g.sy), (2, 2));
+    }
+
+    #[test]
+    fn floating_pane_zoom_pops_on_success_and_failure() {
+        use super::super::break_pane::tests::{
+            command, create_session, create_window, item, source,
+        };
+        use crate::cmd::metadata;
+
+        let mut server = Server::default();
+        let s = create_session(&mut server, b"float-zoom");
+        let (w, wl, p) = create_window(&mut server, s, 0);
+        let target = source(&server, wl, p);
+        let qi = item(&mut server, target, target);
+        let cmd = command(&metadata::CMD_NEW_PANE, &[(b'E', None), (b'Z', None)]);
+        assert_eq!(execute(&mut server, &cmd, qi), CmdReturn::Normal);
+        let win = server.windows.get(w).unwrap();
+        assert!(win.flags.contains(WindowFlags::ZOOMED));
+        assert!(!win.flags.contains(WindowFlags::WASZOOMED));
+
+        let mut server = Server::default();
+        let s = create_session(&mut server, b"float-fail");
+        server.sessions.get_mut(s).unwrap().cwd = b"/tmp\0bad".to_vec();
+        let (w, wl, p) = create_window(&mut server, s, 0);
+        let target = source(&server, wl, p);
+        let qi = item(&mut server, target, target);
+        let cmd = command(&metadata::CMD_NEW_PANE, &[(b'Z', None)]);
+        assert_eq!(execute(&mut server, &cmd, qi), CmdReturn::Error);
+        assert!(
+            !server
+                .windows
+                .get(w)
+                .unwrap()
+                .flags
+                .contains(WindowFlags::WASZOOMED)
+        );
     }
 }
