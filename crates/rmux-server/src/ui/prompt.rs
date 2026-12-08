@@ -1780,7 +1780,16 @@ fn prompt_complete_add(list: &mut Vec<ByteString>, s: &[u8]) {
 }
 
 /// Build completion list.
-pub fn prompt_complete_commands(srv: &Server, s: &[u8]) -> Vec<ByteString> {
+pub fn prompt_complete_commands(srv: &Server, s: &[u8], at_start: bool) -> Vec<ByteString> {
+    const LAYOUTS: &[&[u8]] = &[
+        b"even-horizontal",
+        b"even-vertical",
+        b"main-horizontal",
+        b"main-horizontal-mirrored",
+        b"main-vertical",
+        b"main-vertical-mirrored",
+        b"tiled",
+    ];
     let mut list = Vec::new();
     for entry in crate::cmd::COMMAND_TABLE {
         if entry.name.starts_with(s) {
@@ -1798,6 +1807,19 @@ pub fn prompt_complete_commands(srv: &Server, s: &[u8]) -> Vec<ByteString> {
                 continue;
             }
             prompt_complete_add(&mut list, name);
+        }
+    }
+    if at_start {
+        return list;
+    }
+    for oe in crate::options::OPTIONS_TABLE {
+        if oe.name.starts_with(s) {
+            prompt_complete_add(&mut list, oe.name);
+        }
+    }
+    for layout in LAYOUTS {
+        if layout.starts_with(s) {
+            prompt_complete_add(&mut list, layout);
         }
     }
     list
@@ -1842,10 +1864,10 @@ fn prompt_store_complete(pr: &mut Prompt, list: Vec<ByteString>) {
 /// common prefix is available; otherwise stores the match list for inline
 /// display (and returns None) or returns None if there is nothing to do.
 fn prompt_complete(pr: &mut Prompt, srv: &Server, word: &[u8], offset: u32) -> Option<ByteString> {
-    if pr.ty != PromptType::Command || offset != 0 || word.is_empty() {
+    if pr.ty != PromptType::Command || word.is_empty() {
         return None;
     }
-    let mut list = prompt_complete_commands(srv, word);
+    let mut list = prompt_complete_commands(srv, word, offset == 0);
     if list.is_empty() {
         return None;
     }
@@ -2463,5 +2485,46 @@ mod tests {
                 .is_some()
         );
         assert_eq!(slot.clear().unwrap().input().as_bytes(), b"x");
+    }
+
+    #[test]
+    fn complete_options_and_layouts_after_first_word() {
+        let mut server = Server::new();
+        let mut redraw = false;
+
+        let mut pr = prompt(b"set-option status-pos", PromptFlags::default());
+        prompt_key(&mut server, &mut pr, KeyCode(TAB), &mut redraw);
+        assert_eq!(pr.input(), b"set-option status-position ");
+
+        let mut pr = prompt(b"select-layout even-hor", PromptFlags::default());
+        prompt_key(&mut server, &mut pr, KeyCode(TAB), &mut redraw);
+        assert_eq!(pr.input(), b"select-layout even-horizontal ");
+
+        let mut pr = prompt(b"select-layout main-v", PromptFlags::default());
+        prompt_key(&mut server, &mut pr, KeyCode(TAB), &mut redraw);
+        assert_eq!(pr.input(), b"select-layout main-vertical");
+        prompt_key(&mut server, &mut pr, KeyCode(TAB), &mut redraw);
+        assert_eq!(
+            pr.complete_list
+                .iter()
+                .map(|s| s.as_bytes())
+                .collect::<Vec<_>>(),
+            vec![
+                b"main-vertical".as_slice(),
+                b"main-vertical-mirrored".as_slice()
+            ]
+        );
+
+        let mut pr = prompt(b"status-pos", PromptFlags::default());
+        prompt_key(&mut server, &mut pr, KeyCode(TAB), &mut redraw);
+        assert_eq!(pr.input(), b"status-pos");
+
+        let mut pr = prompt(b"even-hor", PromptFlags::default());
+        prompt_key(&mut server, &mut pr, KeyCode(TAB), &mut redraw);
+        assert_eq!(pr.input(), b"even-hor");
+
+        let mut pr = prompt(b"select-lay", PromptFlags::default());
+        prompt_key(&mut server, &mut pr, KeyCode(TAB), &mut redraw);
+        assert_eq!(pr.input(), b"select-layout ");
     }
 }
