@@ -310,15 +310,16 @@ fn size_31_and_32_packing() {
 
 #[test]
 fn default_table_counts() {
-    assert_eq!(DEFAULT_WIDTHS.len(), 162);
-    assert_eq!(SKIN_TONE_BASES.len(), 72);
+    assert_eq!(DEFAULT_WIDTHS.len(), 158);
+    assert_eq!(SKIN_TONE_BASES.len(), 78);
     assert_eq!(WHITESPACE.len(), 25);
     let mut cache = WidthCache::new();
     cache.rebuild(std::iter::empty());
-    assert_eq!(cache.len(), 162);
+    assert_eq!(cache.len(), 158);
     assert_eq!(cache.get(0x1F1E6), Some(1));
     assert_eq!(cache.get(0x1F3FB), Some(2));
-    assert_eq!(cache.get(0x261D), Some(2));
+    assert_eq!(cache.get(0x270A), Some(2));
+    assert_eq!(cache.get(0x261D), None);
     assert_eq!(cache.get(0x41), None);
 }
 
@@ -364,19 +365,20 @@ fn width_cache_regress_strings() {
 
     let cache = rebuilt(&["U+7FFFFFFF=1"]);
     assert_eq!(cache.get(0x7FFF_FFFF), Some(1));
+    let base = DEFAULT_WIDTHS.len();
     let cache = rebuilt(&["U+7FFFFFFE-U+7FFFFFFF=2"]);
     assert_eq!(cache.get(0x7FFF_FFFE), Some(2));
     assert_eq!(cache.get(0x7FFF_FFFF), Some(2));
-    assert_eq!(cache.len(), 164);
+    assert_eq!(cache.len(), base + 2);
 
     let cache = rebuilt(&["U+FFFFFFFF=1", "U+FFFFFFFE-U+FFFFFFFF=2", "U+80000000=1"]);
-    assert_eq!(cache.len(), 162);
+    assert_eq!(cache.len(), base);
 
     let cache = rebuilt(&["U+03B1-U+03B3=2"]);
     assert_eq!(cache.get(0x3B1), Some(2));
     assert_eq!(cache.get(0x3B3), Some(2));
     assert_eq!(cache.get(0x3B4), None);
-    assert_eq!(cache.len(), 165);
+    assert_eq!(cache.len(), base + 3);
     with_width_cache(|c| c.rebuild(["U+03B1-U+03B3=2".as_bytes()].into_iter()));
     assert_eq!(from_cstr("αβγδ".as_bytes()).width(None), 7);
     with_width_cache(|c| c.rebuild(std::iter::empty()));
@@ -391,7 +393,7 @@ fn width_cache_large_range_is_fast() {
     assert_eq!(cache.get(0x50D3F), Some(1));
     assert_eq!(
         cache.len(),
-        162 + 200_000
+        DEFAULT_WIDTHS.len() + 200_000
             - DEFAULT_WIDTHS
                 .iter()
                 .filter(|(wc, _)| (0x20000..=0x50D3F).contains(wc))
@@ -410,10 +412,10 @@ fn width_cache_literal_key() {
     let cache = rebuilt(&["α=2"]);
     assert_eq!(cache.get(0x3B1), Some(2));
     let cache = rebuilt(&["αβ=2", "=2", "\u{3B1}"]);
-    assert_eq!(cache.len(), 162);
+    assert_eq!(cache.len(), DEFAULT_WIDTHS.len());
     // A bad continuation reaches Done in no-width mode; libc then rejects it.
     let cache = rebuilt_bytes(&[b"\xc3A=1"]);
-    assert_eq!(cache.len(), 162);
+    assert_eq!(cache.len(), DEFAULT_WIDTHS.len());
 }
 
 #[test]
@@ -432,7 +434,7 @@ fn width_cache_parser_rejects() {
         "U+FFFFFFFFFFFFFFFFFF=1",
         "U+41=",
     ]);
-    assert_eq!(cache.len(), 162);
+    assert_eq!(cache.len(), DEFAULT_WIDTHS.len());
     assert_eq!(cache.get(0x41), None);
 }
 
@@ -521,6 +523,23 @@ fn combined_skin_tone_points() {
         &Utf8Data::from_wc(0x1F3FA).unwrap(),
         &Utf8Data::from_wc(0x1F44B).unwrap()
     ));
+}
+
+#[test]
+fn bmp_hand_and_person_widths_and_skin_tones() {
+    setup();
+    let tone = Utf8Data::from_wc(0x1F3FB).unwrap();
+    for wc in [0x0261D, 0x026F9, 0x0270C, 0x0270D] {
+        assert_eq!(with_width_cache(|c| c.get(wc)), None, "U+{wc:04X}");
+        assert_eq!(Utf8Data::from_wc(wc).unwrap().width, 1, "U+{wc:04X}");
+    }
+    for wc in [0x0270A, 0x0270B] {
+        assert_eq!(with_width_cache(|c| c.get(wc)), Some(2), "U+{wc:04X}");
+    }
+    for wc in [0x0261D, 0x026F9, 0x0270A, 0x0270B, 0x0270C, 0x0270D] {
+        let base = Utf8Data::from_wc(wc).unwrap();
+        assert!(should_combine(&tone, &base), "U+{wc:04X}");
+    }
 }
 
 #[test]
