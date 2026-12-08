@@ -877,7 +877,13 @@ pub fn draw(
         };
         let mut target = Target { octx, ocx, ocy };
         match list_align {
-            StyleAlign::Default => target.draw_none(available, &s, &mut frs),
+            StyleAlign::Default => {
+                if s[LIST].cx != 0 || s[AFTER].cx != 0 {
+                    target.draw_left(available, &mut s, focus, &mut frs);
+                } else {
+                    target.draw_none(available, &s, &mut frs);
+                }
+            }
             StyleAlign::Left => target.draw_left(available, &mut s, focus, &mut frs),
             StyleAlign::Centre => target.draw_centre(available, &mut s, focus, &mut frs),
             StyleAlign::Right => target.draw_right(available, &mut s, focus, &mut frs),

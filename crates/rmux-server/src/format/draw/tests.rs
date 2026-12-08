@@ -367,6 +367,37 @@ fn empty_or_trimmed_list_preserves_after_text_and_ranges() {
 }
 
 #[test]
+fn list_with_default_alignment_draws_on_left() {
+    assert_eq!(
+        draw_into("L#[list=on]abc#[nolist]A", 8, 8, 0, false).text,
+        "LabcA   "
+    );
+    assert_eq!(
+        draw_into("L#[list=on]#[nolist]A", 6, 6, 0, false).text,
+        "LA    "
+    );
+    assert_eq!(
+        draw_into(
+            "#[list=on]abcd#[list=focus]ef#[list=on]gh#[nolist]A",
+            5,
+            5,
+            0,
+            false
+        )
+        .text,
+        "defgA"
+    );
+    assert_eq!(
+        draw_into("L#[list=on]abc#[nolist]#[align=right]R", 8, 8, 0, false).text,
+        "Labc   R"
+    );
+    assert_eq!(
+        draw_into("L#[list=on]#[nolist]", 4, 4, 0, false).text,
+        "L   "
+    );
+}
+
+#[test]
 fn ranges_are_clipped_exclusive_and_offset() {
     let d = draw_into(
         "ab#[range=window|3]cd#[range=window|4]ef#[norange]g",
