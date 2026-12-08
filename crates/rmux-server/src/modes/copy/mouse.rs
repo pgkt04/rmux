@@ -95,18 +95,45 @@ pub fn start_drag(server: &mut Server, client: Option<ClientId>, m: &MouseInput)
     drag.release = Some(MouseDragAction::Mode(mode));
     let inside = select::mouse_in_selection(server, mode, x, y);
     let width = state::screen(server, mode).unwrap().grid.sx();
-    let x = render::cursor_unoffset(server, mode, x, width);
+    let mut x = render::cursor_unoffset(server, mode, x, width);
+    let mut y = y;
     let d = state::data_mut(server, mode).unwrap();
-    // The hit test always chooses one endpoint for an inside hit; C resets
-    // granularity for that endpoint or for an outside hit.
-    d.selection.lineflag = LineSelectionDirection::None;
-    d.selection.selflag = SelectionMode::Char;
-    select::update_cursor(server, mode, x, y);
-    if let Some(endpoint) = inside {
-        state::data_mut(server, mode).unwrap().selection.cursordrag = endpoint;
-        select::update_selection(server, mode, true, false);
-    } else {
-        select::start_selection(server, mode);
+    let yg = d.backing.screen().grid.hsize().saturating_sub(d.oy) + y;
+    if d.selection.selflag == SelectionMode::Char
+        || inside.is_none()
+        || x < d.selection.selrx
+        || x > d.selection.endselrx
+        || yg != d.selection.selry
+    {
+        d.selection.lineflag = LineSelectionDirection::None;
+        d.selection.selflag = SelectionMode::Char;
+    } else if d.selection.cursordrag == CursorDrag::None {
+        d.selection.cursordrag = CursorDrag::End;
+    }
+    match d.selection.selflag {
+        SelectionMode::Word => {
+            let separators = d.selection.separators.clone();
+            select::update_cursor(server, mode, x, y);
+            if let Some((px, py)) = motion::cursor_previous_word_pos(server, mode, &separators) {
+                let d = state::data(server, mode).unwrap();
+                let top = d.backing.screen().grid.hsize().saturating_sub(d.oy);
+                x = px;
+                y = py.saturating_sub(top);
+            }
+            select::update_cursor(server, mode, x, y);
+        }
+        SelectionMode::Line => {
+            select::update_cursor(server, mode, 0, y);
+        }
+        SelectionMode::Char => {
+            select::update_cursor(server, mode, x, y);
+            if let Some(endpoint) = inside {
+                state::data_mut(server, mode).unwrap().selection.cursordrag = endpoint;
+                select::update_selection(server, mode, true, false);
+            } else {
+                select::start_selection(server, mode);
+            }
+        }
     }
     render::redraw_screen(server, mode);
     update(server, mode, m);
@@ -363,5 +390,113 @@ mod tests {
         pane::pane_reset_mode(&mut server, pane).unwrap();
         drag_update(&mut server, mode, client, &ev);
         scroll_timer(&mut server, mode);
+    }
+
+    #[test]
+    fn start_drag_preserves_word_and_line_selection_inside_original_range() {
+        use crate::cmd::arguments::{Args, ArgsValue};
+        use crate::model::{pane, session, window};
+        use crate::modes::WindowModeFlags;
+        use crate::modes::copy::{CopyModeDriver, CopyModeKind, keys};
+        use crate::options::environment::Environment;
+        use rmux_util::bytes::ByteString;
+        use std::rc::Rc;
+
+        let mut server = Server::default();
+        let options = server.options.create(Some(server.options.global_s));
+        let session = session::session_create(
+            &mut server,
+            session::SessionCreate {
+                prefix: None,
+                name: Some(b"drag".to_vec()),
+                cwd: b"/".to_vec(),
+                environment: Environment::default(),
+                options,
+                termios: None,
+            },
+        );
+        let window = window::window_create(&mut server, 20, 4, 0, 0).unwrap();
+        let pane = pane::pane_create(&mut server, window, 20, 4, 100).unwrap();
+        server.windows.get_mut(window).unwrap().panes.push(pane);
+        server.windows.get_mut(window).unwrap().active = Some(pane);
+        let link = session::session_attach(&mut server, session, window, 0).unwrap();
+        session::session_set_current(&mut server, session, Some(link));
+        let mode = pane::pane_set_mode(
+            &mut server,
+            pane,
+            b"view-mode",
+            WindowModeFlags::default(),
+            Rc::new(CopyModeDriver {
+                kind: CopyModeKind::View,
+            }),
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        for text in [
+            b"alpha beta gamma".as_slice(),
+            b"delta epsilon".as_slice(),
+            b"zeta eta".as_slice(),
+        ] {
+            super::super::view::append_output(&mut server, mode, text).unwrap();
+        }
+        let client = server
+            .clients
+            .insert(crate::client::Client::new(None, (0, 0)))
+            .unwrap();
+        server.clients.get_mut(client).unwrap().session = Some(session);
+
+        let run = |server: &mut Server, cmd: &[u8]| {
+            let mut args = Args::create();
+            args.values.push(ArgsValue::string(ByteString::from(cmd)));
+            keys::command(server, mode, None, Some(session), None, &args, None);
+        };
+        let mouse_input = |last_x, last_y, x, y| MouseInput {
+            valid: true,
+            session: Some(session),
+            window: Some(window),
+            pane: Some(pane),
+            x,
+            y,
+            last_x,
+            last_y,
+            status_at: -1,
+            ..MouseInput::default()
+        };
+
+        select::update_cursor(&mut server, mode, 1, 0);
+        run(&mut server, b"select-word");
+        state::data_mut(&mut server, mode)
+            .unwrap()
+            .selection
+            .cursordrag = CursorDrag::None;
+        start_drag(&mut server, Some(client), &mouse_input(2, 0, 8, 0));
+        let d = state::data(&server, mode).unwrap();
+        assert_eq!(d.selection.selflag, SelectionMode::Word);
+        assert_eq!(d.selection.cursordrag, CursorDrag::End);
+        assert_eq!(
+            select::get_selection(&mut server, mode).as_deref(),
+            Some(b"alpha beta".as_slice())
+        );
+
+        start_drag(&mut server, Some(client), &mouse_input(13, 0, 14, 0));
+        let d = state::data(&server, mode).unwrap();
+        assert_eq!(d.selection.selflag, SelectionMode::Char);
+        assert_eq!(d.selection.lineflag, LineSelectionDirection::None);
+
+        select::update_cursor(&mut server, mode, 2, 0);
+        run(&mut server, b"select-line");
+        state::data_mut(&mut server, mode)
+            .unwrap()
+            .selection
+            .cursordrag = CursorDrag::None;
+        start_drag(&mut server, Some(client), &mouse_input(3, 0, 2, 1));
+        let d = state::data(&server, mode).unwrap();
+        assert_eq!(d.selection.selflag, SelectionMode::Line);
+        assert_eq!(d.selection.cursordrag, CursorDrag::End);
+        assert_eq!(
+            select::get_selection(&mut server, mode).as_deref(),
+            Some(b"alpha beta gamma\ndelta epsilon".as_slice())
+        );
     }
 }
