@@ -320,7 +320,13 @@ impl<'a> Lexer<'a> {
                     value = (value << 4) | digit;
                 }
                 let mut converted = [0; 32];
-                let Some(length) = rmux_sys::locale::wctomb(value, &mut converted) else {
+                let length =
+                    if value == 0 || value > 0x10_ffff || (0xd800..=0xdfff).contains(&value) {
+                        None
+                    } else {
+                        rmux_sys::locale::wctomb(value, &mut converted)
+                    };
+                let Some(length) = length else {
                     self.fail(
                         input,
                         if byte == b'u' {

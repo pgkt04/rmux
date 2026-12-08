@@ -328,14 +328,8 @@ fn lexer_escape_errors_and_home_fallback() {
     ] {
         assert_eq!(lex(bytes, &mut context).2.unwrap().message(), error);
     }
-    // utf8_fromwc: utf8proc rejects U+110000; glibc wctomb encodes it, and a
-    // libc build gives a negative wcwidth width 1, so tmux there accepts it.
     let above_unicode = lex(b"\\U00110000", &mut context).2;
-    if cfg!(target_os = "macos") {
-        assert_eq!(above_unicode.unwrap().message(), b"invalid \\U argument");
-    } else {
-        assert!(above_unicode.is_none());
-    }
+    assert_eq!(above_unicode.unwrap().message(), b"invalid \\U argument");
     assert!(lex(b"\\u12", &mut context).2.is_none());
     context
         .homes
@@ -361,6 +355,33 @@ fn lexer_escape_errors_and_home_fallback() {
     assert_eq!(
         lex(&username, &mut context).2.unwrap().message(),
         b"user name is too long"
+    );
+}
+
+#[test]
+fn lexer_unicode_escapes_reject_non_unicode_and_nul() {
+    let mut context = Context::default();
+    for (bytes, error) in [
+        (b"\\u0000".as_slice(), b"invalid \\u argument".as_slice()),
+        (b"\\U00000000", b"invalid \\U argument"),
+        (b"\\uD800", b"invalid \\u argument"),
+        (b"\\uDFFF", b"invalid \\u argument"),
+        (b"\\U0000D800", b"invalid \\U argument"),
+        (b"\\U00110000", b"invalid \\U argument"),
+        (b"\\U7FFFFFFF", b"invalid \\U argument"),
+        (b"\\UFFFFFFFF", b"invalid \\U argument"),
+    ] {
+        assert_eq!(
+            lex(bytes, &mut context).2.unwrap().message(),
+            error,
+            "{}",
+            String::from_utf8_lossy(bytes)
+        );
+    }
+    assert_eq!(lex(b"\\u001b", &mut context).0[0], word(b"\x1b"));
+    assert_eq!(
+        lex(b"\\U0010FFFF", &mut context).0[0],
+        word("\u{10ffff}".as_bytes())
     );
 }
 
@@ -1075,6 +1096,12 @@ fn all_21_pinned_configs_differential_source_file_n_v() {
         if let Err(error) = &result {
             actual.extend_from_slice(error.message());
             actual.push(b'\n');
+        }
+        if *source == b"display \\U00110000" {
+            let expected_err = format!("{}:1: invalid \\U argument\n", path.display());
+            assert_eq!(actual, expected_err.as_bytes());
+            assert!(result.is_err());
+            continue;
         }
         assert!(
             oracle.stderr.is_empty(),

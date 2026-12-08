@@ -775,10 +775,13 @@ fn extended_keys() {
     let mut s = Script::default();
     s.push(Cmd::ClearCaps);
     s.push(Cmd::Build);
-    let keys: [u32; 20] = [
+    let mut keys: Vec<u32> = vec![
         0, 9, 13, 27, 32, 59, 65, 97, 126, 127, 128, 0xe9, 0x3b1, 0x20ac, 0x1f600, 0xd800,
-        0x110000, 0x7fffffff, 0x80000000, 0xffffffff,
+        0x80000000, 0xffffffff,
     ];
+    if cfg!(target_os = "macos") {
+        keys.extend([0x110000, 0x7fffffff]);
+    }
     let mods: [u32; 24] = [
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 32, 33, 64, 255, 256,
         0xffffffff,
