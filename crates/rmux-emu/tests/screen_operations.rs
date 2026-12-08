@@ -361,7 +361,50 @@ fn line_edits_respect_region_and_keep_outside_dirty_span_asymmetry() {
             _ => None,
         })
         .collect();
-    assert_eq!(dirty, [(4, 2), (1, 3)]);
+    assert!(dirty.is_empty());
+}
+
+#[test]
+fn line_edits_outside_scroll_region_are_ignored() {
+    let mut registry = HyperlinkRegistry::default();
+    let mut screen = screen(3, 6, &mut registry);
+    fill_rows(&mut screen);
+    let mut sink = Recorder::default();
+    let mut ctx = ScreenWriteCtx::start(
+        &mut screen,
+        &mut sink,
+        pane_policy(),
+        &mut registry,
+        #[cfg(feature = "sixel")]
+        None,
+    );
+    ctx.scrollregion(1, 3);
+    for y in [0, 4, 5] {
+        ctx.cursormove(0, y, false);
+        ctx.insertline(1, Colour(2));
+        ctx.deleteline(1, Colour(3));
+    }
+    let rows: Vec<_> = (0..6)
+        .map(|y| ctx.screen.grid.view_get_cell(0, y).data.data[0])
+        .collect();
+    assert_eq!(rows, b"ABCDEF");
+    ctx.screen.mode.insert(ScreenMode::SYNC);
+    ctx.cursormove(0, 4, false);
+    ctx.insertline(1, Colour::DEFAULT);
+    ctx.deleteline(1, Colour::DEFAULT);
+    ctx.finish();
+    assert!(
+        !sink
+            .draws
+            .iter()
+            .any(|draw| draw.name == "insert-line" || draw.name == "delete-line")
+    );
+    assert!(
+        !sink
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, ScreenRenderEffects::DirtyRows { .. }))
+    );
 }
 
 #[test]

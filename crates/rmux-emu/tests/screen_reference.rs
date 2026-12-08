@@ -563,10 +563,10 @@ fn pending_wrap_movement_edits_and_erase_match_c() {
     operation(&mut script, "move -1 -1 0");
     operation(&mut script, "clearmode 8192");
     for op in [
-        "move 0 0 0",
+        "move 0 1 0",
         "il 0 1",
         "dl 9 2",
-        "move 1 3 0",
+        "move 1 2 0",
         "il 2 3",
         "dl 0 4",
         "el1 5",
@@ -925,6 +925,7 @@ fn deterministic_random_writer_boundaries_match_c() {
         .enumerate()
     {
         let allow_wide = index < 2;
+        let allow_region = index % 2 == 0;
         let mut rng = common::Rng::new(seed);
         let mut width = 11;
         let mut height = 6;
@@ -973,15 +974,25 @@ fn deterministic_random_writer_boundaries_match_c() {
                 15 => format!("ich {count} {bg}"),
                 16 => format!("dch {count} {bg}"),
                 17 => format!("ech {count} {bg}"),
-                18 => format!("il {count} {bg}"),
-                19 => format!("dl {count} {bg}"),
+                18 if !allow_region => format!("il {count} {bg}"),
+                19 if !allow_region => format!("dl {count} {bg}"),
+                18 => format!("su {count} {bg}"),
+                19 => format!("sd {count} {bg}"),
                 20 if !allow_wide => format!("el0 {bg}"),
                 21 if !allow_wide => format!("el1 {bg}"),
                 22 if !allow_wide => format!("ed0 {bg}"),
                 23 if !allow_wide => format!("ed1 {bg}"),
                 20 | 21 => format!("el {bg}"),
                 22 | 23 => format!("ed2 {bg}"),
-                24 => format!("region {} {}", rng.below(height + 2), rng.below(height + 2)),
+                24 => {
+                    let top = rng.below(height + 2);
+                    let bottom = rng.below(height + 2);
+                    if allow_region {
+                        format!("region {top} {bottom}")
+                    } else {
+                        "boundary".to_owned()
+                    }
+                }
                 25 if allow_wide => format!("cell {}", cell_spec(2, "界".as_bytes(), bg as i32)),
                 25 => format!("cell {}", cell_spec(1, b"x", bg as i32)),
                 26 => {

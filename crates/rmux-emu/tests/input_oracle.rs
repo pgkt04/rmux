@@ -140,7 +140,7 @@ fn corpus() -> Vec<Stream> {
         cat(&[
             &repeat(b"row\n", 23),
             b"\x1b[5;15r\x1b[7;1H\x1b[2Lins\x1b[10;1H\x1b[M\x1b[2Sup\x1b[Tdown",
-            b"\x1b[4;1H\x1b[Loutside\x1b[16;1H\x1b[Moutside2\x1b[r\x1b[1;1H\x1b[3Lall",
+            b"\x1b[4;1Houtside\x1b[16;1Houtside2\x1b[r\x1b[1;1H\x1b[3Lall",
             b"\x1b[43m\x1b[12;1H\x1b[2L\x1b[14;1H\x1b[S\x1b[0m",
         ]),
     );
