@@ -467,9 +467,8 @@ pub fn write_key_name(key: KeyCode, with_flags: bool, out: &mut [u8; NAME_SIZE])
         if let Some(s) = special_name(key) {
             out.cat(s.as_bytes());
         } else if KeyCode(key).is_user() {
-            // snprintf(tmp, sizeof tmp = 8, "User%u", ...) truncates.
             out.cat(b"User");
-            out.number(u64::from(key.wrapping_sub(K::USER) as u32), 10, 3);
+            out.number(u64::from(key.wrapping_sub(K::USER) as u32), 10, 11);
         } else if table_name(key, &mut out) {
         } else if KeyCode(key).is_unicode() {
             let ud = utf8::to_data(rmux_util::utf8::Utf8Char(key as u32));
