@@ -214,10 +214,7 @@ fn wakeup(server: &mut Server, id: ClientId) {
     if let Some(tty) = c.tty.as_mut() {
         tty.start(tparm, &opts);
     }
-    // tty_start_tty clears the drag flag and the two drag actions (tty.c:399-401).
-    c.drag.flag = 0;
-    c.drag.update = None;
-    c.drag.release = None;
+    crate::client::mouse::reset_drag(&mut c.drag);
     crate::client::tty_io::sync(server, id);
     server_redraw_client(server, id);
     crate::server::run::recalculate_sizes(server);
@@ -729,5 +726,74 @@ mod tests {
         identify_name(&mut c);
         assert_eq!(c.name.as_deref(), Some(&b"/dev/ttys3"[..]));
         assert_eq!(c.term_name.as_deref(), Some(&b"screen"[..]));
+    }
+
+    #[test]
+    fn wakeup_resets_all_mouse_drag_state() {
+        let mut server = Server::new();
+        let options = server.options.create(Some(server.options.global_s));
+        let s = crate::model::session::session_create(
+            &mut server,
+            crate::model::session::SessionCreate {
+                name: Some(b"wake".to_vec()),
+                prefix: None,
+                cwd: b"/tmp".to_vec(),
+                environment: crate::options::environment::Environment::default(),
+                options,
+                termios: None,
+            },
+        );
+        let w = crate::model::window::window_create(&mut server, 80, 24, 12, 20).unwrap();
+        let p = crate::model::window::window_add_pane(
+            &mut server,
+            w,
+            None,
+            10,
+            crate::model::spawn::SpawnFlags::default(),
+        )
+        .unwrap();
+        crate::model::window::window_set_active_pane(&mut server, w, p, false).unwrap();
+        crate::layout::init(&mut server, w, p);
+        crate::model::session::session_attach(&mut server, s, w, 0).unwrap();
+        crate::model::session::session_select(&mut server, s, 0);
+
+        let (_master, slave, _) = rmux_sys::pty::openpty().unwrap();
+        let tio = TermiosState::get(slave.as_fd()).unwrap();
+        let tty = Tty::new(slave, tio, TtyHostInfo::default());
+        let mut c = Client::new(None, (0, 0));
+        c.session = Some(s);
+        c.tty = Some(tty);
+        c.term_name = Some(b"fixture".to_vec());
+        c.term_caps = vec![
+            b"clear=\x1b[H\x1b[2J".to_vec(),
+            b"cup=\x1b[%i%p1%d;%p2%dH".to_vec(),
+            b"csr=\x1b[%i%p1%d;%p2%dr".to_vec(),
+            b"sgr0=\x1b[0m".to_vec(),
+            b"am=1".to_vec(),
+        ];
+        c.flags.insert(ClientFlags::TERMINAL);
+        let id = server.clients.insert(c).unwrap();
+        lifecycle::open(&mut server, id).unwrap();
+        assert_eq!(server.clients.get(id).unwrap().drag.slider_mpos, -1);
+
+        {
+            let c = server.clients.get_mut(id).unwrap();
+            c.flags.insert(ClientFlags::SUSPENDED);
+            c.drag.flag = 1;
+            c.drag.scrolling = true;
+            c.drag.slider_mpos = 4;
+            c.drag.last_pane = Some(p);
+            c.drag.update = Some(crate::client::mouse::MouseDragAction::ResizeTiled);
+            c.drag.release = Some(crate::client::mouse::MouseDragAction::ResizeTiled);
+        }
+        wakeup(&mut server, id);
+
+        let drag = server.clients.get(id).unwrap().drag;
+        assert_eq!(drag.flag, 0);
+        assert_eq!(drag.update, None);
+        assert_eq!(drag.release, None);
+        assert!(!drag.scrolling);
+        assert_eq!(drag.slider_mpos, -1);
+        assert_eq!(drag.last_pane, None);
     }
 }

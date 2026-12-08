@@ -666,7 +666,7 @@ fn control_location(n: u32, fallback: MouseLocation) -> MouseLocation {
 }
 
 /// Clear all drag state (`server-client.c:952-957`).
-fn reset_drag(drag: &mut MouseDragState) {
+pub(crate) fn reset_drag(drag: &mut MouseDragState) {
     drag.update = None;
     drag.release = None;
     drag.flag = 0;
@@ -762,6 +762,7 @@ pub fn check_mouse(server: &mut Server, id: ClientId, event: &mut KeyEvent) -> K
     let mut sl_mpos: u32 = 0;
     let mut wp: Option<PaneId> = None;
     let mut modal_drag = false;
+    let mut have_pane_position = false;
     let (mut px, mut py) = (0u32, 0u32);
 
     /* Is this on the status line? */
@@ -881,6 +882,7 @@ pub fn check_mouse(server: &mut Server, id: ClientId, event: &mut KeyEvent) -> K
         }
         px += target.ox;
         py += target.oy;
+        have_pane_position = true;
         let modal = server.windows.get(w).and_then(|w| w.modal);
         if let Some(modal) = modal.filter(|modal| !pane_contains(server, *modal, px, py)) {
             let drag_flag = server.clients.get(id).map_or(0, |c| c.drag.flag);
@@ -1062,7 +1064,7 @@ pub fn check_mouse(server: &mut Server, id: ClientId, event: &mut KeyEvent) -> K
             if c.drag.status {
                 c.drag.x = x;
                 c.drag.y = y;
-            } else {
+            } else if have_pane_position {
                 c.drag.x = px;
                 c.drag.y = py;
             }
@@ -1070,7 +1072,7 @@ pub fn check_mouse(server: &mut Server, id: ClientId, event: &mut KeyEvent) -> K
         c.drag.flag = MouseButtonBits(b).buttons() + 1;
         let drag_status = c.drag.status;
 
-        if !drag_status && lwp.is_none() {
+        if !drag_status && have_pane_position && lwp.is_none() {
             let active = window_get_active_at(server, w, px, py);
             if let Some(c) = server.clients.get_mut(id) {
                 c.drag.last_pane = active;
@@ -1606,5 +1608,71 @@ mod tests {
         let drag = server.clients.get(cid).unwrap().drag;
         assert_eq!((drag.x, drag.y), (4, 6));
         assert_eq!(drag.last_pane, Some(pane));
+    }
+
+    #[test]
+    fn drag_without_pane_position_does_not_pick_origin_pane() {
+        let (mut server, cid, pane) = mouse_fixture();
+        server.panes.get_mut(pane).unwrap().sx = 40;
+
+        let mut start_empty = KeyEvent::new(MOUSE);
+        start_empty.mouse = MouseEvent {
+            x: 51,
+            y: 10,
+            b: 32,
+            lx: 50,
+            ly: 10,
+            lb: 0,
+            sgr_type: b' ',
+            sgr_b: 0,
+        };
+        let key_empty = check_mouse(&mut server, cid, &mut start_empty);
+        assert_eq!(
+            key_empty,
+            KeyCode::mouse(KeyCodeType::Mousedrag, 1, MouseLocation::Empty)
+        );
+        assert_eq!(server.clients.get(cid).unwrap().drag.last_pane, None);
+
+        let mut onto_status = KeyEvent::new(MOUSE);
+        onto_status.mouse = MouseEvent {
+            x: 50,
+            y: 23,
+            b: 32,
+            lx: 51,
+            ly: 10,
+            lb: 32,
+            sgr_type: b' ',
+            sgr_b: 0,
+        };
+        let key_status = check_mouse(&mut server, cid, &mut onto_status);
+        assert_eq!(
+            key_status,
+            KeyCode::mouse(KeyCodeType::Mousedrag, 1, MouseLocation::StatusDefault)
+        );
+        assert_eq!(server.clients.get(cid).unwrap().drag.last_pane, None);
+
+        let drag = &mut server.clients.get_mut(cid).unwrap().drag;
+        drag.flag = 0;
+        drag.status = false;
+        drag.scrolling = true;
+        drag.x = 12;
+        drag.y = 13;
+        drag.last_pane = None;
+
+        let mut stale_scroll = KeyEvent::new(MOUSE);
+        stale_scroll.mouse = MouseEvent {
+            x: 60,
+            y: 10,
+            b: 32,
+            lx: 55,
+            ly: 10,
+            lb: 0,
+            sgr_type: b' ',
+            sgr_b: 0,
+        };
+        let _ = check_mouse(&mut server, cid, &mut stale_scroll);
+        let drag = server.clients.get(cid).unwrap().drag;
+        assert_eq!((drag.x, drag.y), (12, 13));
+        assert_eq!(drag.last_pane, None);
     }
 }
