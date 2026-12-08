@@ -403,7 +403,7 @@ pub fn add_horizontal_border(
 }
 
 /// `layout_fix_panes` (`layout.c:418-487`).
-pub fn fix_panes<H: LayoutHost>(host: &mut H, w: WindowId, skip: Option<PaneId>) {
+pub fn fix_panes<H: LayoutHost>(host: &mut H, w: WindowId, skip: Option<PaneId>) -> bool {
     let root = host.window_layout_root(w);
     let sb_pos = host.window_scrollbar_position(w);
     let mut changed = false;
@@ -475,6 +475,7 @@ pub fn fix_panes<H: LayoutHost>(host: &mut H, w: WindowId, skip: Option<PaneId>)
     if changed {
         host.invalidate_scene(w);
     }
+    changed
 }
 
 /// `layout_count_cells` (`layout.c:489-508`).
