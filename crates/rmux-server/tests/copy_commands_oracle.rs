@@ -1073,26 +1073,6 @@ fn format_u32(reply: &Reply, key: &str) -> Option<u32> {
         .find_map(|line| line.strip_prefix(&prefix)?.parse().ok())
 }
 
-fn replace_format_u32(reply: &mut Reply, key: &str, value: u32) {
-    let prefix = format!("{key}=");
-    let text = String::from_utf8(reply.stdout.clone()).expect("utf-8 format reply");
-    let replaced: Vec<String> = text
-        .lines()
-        .map(|line| {
-            if line.starts_with(&prefix) {
-                format!("{prefix}{value}")
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect();
-    let mut out = replaced.join("\n").into_bytes();
-    if reply.stdout.ends_with(b"\n") {
-        out.push(b'\n');
-    }
-    reply.stdout = out;
-}
-
 fn planned_visible_jump(
     name: &str,
     kind: &str,
@@ -1173,59 +1153,34 @@ fn replay_planned_viewport(driver: &Driver, label: &str, want_oy: u32, want_cy: 
     );
 }
 
-fn copy_format_line(reply: &mut Reply, from: &Reply, key: &str) {
-    let prefix = format!("{key}=");
-    let Some(line) = from
-        .stdout
-        .split(|byte| *byte == b'\n')
-        .find(|line| line.starts_with(prefix.as_bytes()))
-    else {
-        return;
-    };
-    reply.stdout = reply
-        .stdout
-        .split(|byte| *byte == b'\n')
-        .map(|old| {
-            if old.starts_with(prefix.as_bytes()) {
-                line
-            } else {
-                old
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(&b'\n');
+fn planned_scroll_to_mouse(index: usize, case: &Case<'_>, name: &str) -> bool {
+    name == "scroll-to-mouse"
+        && case.kind == "valid"
+        && !case.read_only
+        && matches!(
+            (index, case.prefix, case.flags),
+            (80, 5, "") | (163, 2, "e")
+        )
 }
 
-fn apply_planned_scroll_to_mouse_diff(
-    name: &str,
-    kind: &str,
-    read_only: bool,
-    expected: &mut Snapshot,
-    actual: &Snapshot,
-) {
-    if kind != "valid" || read_only || name != "scroll-to-mouse" {
-        return;
-    }
-    let (Some(hsize), Some(sy), Some(oracle_oy), Some(actual_oy)) = (
-        format_u32(&expected.formats, "history_size"),
-        format_u32(&expected.formats, "pane_height"),
-        format_u32(&expected.formats, "scroll_position"),
-        format_u32(&actual.formats, "scroll_position"),
-    ) else {
-        return;
-    };
+fn replay_unscrolled_view(driver: &Driver, label: &str, expected: &Reply) {
+    let hsize = format_u32(expected, "history_size").expect("history_size");
+    let sy = format_u32(expected, "pane_height").expect("pane_height");
     let mouse_row = 5;
     let pinned_offset = (mouse_row as f32 * ((hsize + sy) as f32 / sy as f32)) as u32;
-    if oracle_oy != hsize - pinned_offset || actual_oy != hsize {
-        return;
-    }
-    replace_format_u32(&mut expected.formats, "scroll_position", hsize);
-    replace_format_u32(&mut expected.formats, "copy_position", hsize);
-    for key in ["copy_cursor_word", "copy_cursor_line"] {
-        copy_format_line(&mut expected.formats, &actual.formats, key);
-    }
-    expected.visible = actual.visible.clone();
-    expected.readonly_visible = actual.readonly_visible.clone();
+    assert_eq!(
+        format_u32(expected, "scroll_position"),
+        Some(hsize - pinned_offset),
+        "{label}: pinned scroll-to-mouse offset"
+    );
+    let (_, cy, cx) = copy_cursor(driver);
+    driver.mux.mode(&["goto-line", &(hsize - 1).to_string()]);
+    driver.mux.mode(&["scroll-up"]);
+    assert_eq!(
+        copy_cursor(driver),
+        (hsize, cy, cx),
+        "{label}: pinned oracle replay of the unscrolled view"
+    );
 }
 
 struct Case<'a> {
@@ -1368,13 +1323,10 @@ fn run_case(
         replay_planned_viewport(expected, &label, want_oy, want_cy);
         after_expected = expected.snapshot();
     }
-    apply_planned_scroll_to_mouse_diff(
-        name,
-        case.kind,
-        case.read_only,
-        &mut after_expected,
-        &after_actual,
-    );
+    if planned_scroll_to_mouse(index, &case, name) {
+        replay_unscrolled_view(expected, &label, &after_expected.formats);
+        after_expected = expected.snapshot();
+    }
     comparison.snapshot(
         &after_expected,
         after_actual,
@@ -1389,18 +1341,9 @@ fn run_case(
         &probe_actual,
         &format!("{label} prefix probe status/stdout/stderr"),
     );
-    let mut probe_after_expected = expected.snapshot();
-    let probe_after_actual = actual.snapshot();
-    apply_planned_scroll_to_mouse_diff(
-        name,
-        case.kind,
-        case.read_only,
-        &mut probe_after_expected,
-        &probe_after_actual,
-    );
     comparison.snapshot(
-        &probe_after_expected,
-        probe_after_actual,
+        &expected.snapshot(),
+        actual.snapshot(),
         &format!("{label} prefix probe state"),
         false,
     );
