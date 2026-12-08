@@ -95,14 +95,15 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
     let mut prompt = if let Some(prompt) = command.args.get(b'p') {
         prompt.to_vec()
     } else {
-        let name = list
-            .commands
-            .first()
-            .map(|c| c.entry.name)
-            .unwrap_or_default();
-        let mut prompt = b"Confirm '".to_vec();
-        prompt.extend_from_slice(name);
-        prompt.extend_from_slice(b"'? (");
+        let mut prompt = match list.commands.first() {
+            Some(first) => {
+                let mut prompt = b"Confirm '".to_vec();
+                prompt.extend_from_slice(first.entry.name);
+                prompt.extend_from_slice(b"'? (");
+                prompt
+            }
+            None => b"Confirm? (".to_vec(),
+        };
         prompt.push(key[0]);
         prompt.extend_from_slice(b"/n)");
         prompt
@@ -133,6 +134,38 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prompt_for(command: &[u8]) -> String {
+        let mut server = Server::new();
+        let client = server
+            .clients
+            .insert(crate::client::Client::new(None, (80, 24)))
+            .unwrap();
+        let list =
+            crate::cmd::parse::CommandParser::parse_from_string(&mut server, command).unwrap();
+        let batch = server.queue.get_command(list.clone(), None).unwrap();
+        let item = batch.items[0];
+        server.queue.items.get_mut(item).unwrap().target_client = Some(client);
+        assert_eq!(
+            execute(&mut server, &list.commands[0], item),
+            CmdReturn::Wait
+        );
+        status::status_prompt_redraw(&mut server, client);
+        status::status_prompt_native(&mut server, client).unwrap()["prompt"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn default_prompt_without_commands() {
+        assert_eq!(prompt_for(b"confirm-before \"\""), "Confirm? (y/n) ");
+        assert_eq!(prompt_for(b"confirm-before -c x \"\""), "Confirm? (x/n) ");
+        assert_eq!(
+            prompt_for(b"confirm-before display-message"),
+            "Confirm 'display-message'? (y/n) "
+        );
+    }
 
     #[test]
     fn freeing_prompt_fails_sessionless_client() {
