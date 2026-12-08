@@ -62,7 +62,14 @@ impl ScreenWriteCtx<'_> {
 
         let insert = self.screen.mode.contains(ScreenMode::INSERT);
         let mut skip = true;
+        let mut redraw = false;
         if insert && insert_width != 0 {
+            if self.clear_padding(self.screen.cx + width - insert_width) {
+                redraw = true;
+            }
+            if self.clear_padding(sx - insert_width) {
+                redraw = true;
+            }
             self.screen.grid.view_insert_cells(
                 self.screen.cx + width - insert_width,
                 self.screen.cy,
@@ -76,7 +83,6 @@ impl ScreenWriteCtx<'_> {
             snapshot.invalidate_cursor = true;
         }
         let (x, y) = (self.screen.cx, self.screen.cy);
-        let mut redraw = false;
         if self
             .screen
             .grid
@@ -84,9 +90,12 @@ impl ScreenWriteCtx<'_> {
             .flags
             .contains(GridLineFlags::EXTENDED)
         {
-            let mut old = self.screen.grid.view_get_cell(x, y);
-            redraw = self.overwrite(&mut old, width);
-            if redraw {
+            if self.clear_padding(x) {
+                redraw = true;
+                skip = false;
+            }
+            if self.clear_padding(x + width) {
+                redraw = true;
                 skip = false;
             }
         }
@@ -268,44 +277,52 @@ impl ScreenWriteCtx<'_> {
         self.screen.grid.view_set_cell(x, y, &cell);
     }
 
-    pub(crate) fn overwrite(&mut self, cell: &mut GridCell, width: u32) -> bool {
-        let (x, y) = (self.screen.cx, self.screen.cy);
-        let mut done = false;
-        if cell.flags.contains(GridCellFlags::PADDING) {
-            let mut xx = x;
-            while xx > 0 {
-                if !self
-                    .screen
-                    .grid
-                    .view_get_cell(xx, y)
-                    .flags
-                    .contains(GridCellFlags::PADDING)
-                {
-                    break;
-                }
-                self.clear_cell(xx, y);
+    pub(crate) fn clear_padding(&mut self, px: u32) -> bool {
+        let sx = self.screen.grid.sx();
+        let y = self.screen.cy;
+        if px >= sx {
+            return false;
+        }
+        if !self
+            .screen
+            .grid
+            .view_get_cell(px, y)
+            .flags
+            .contains(GridCellFlags::PADDING)
+        {
+            return false;
+        }
+
+        let mut xx = px;
+        while xx > 0 {
+            if !self
+                .screen
+                .grid
+                .view_get_cell(xx - 1, y)
+                .flags
+                .contains(GridCellFlags::PADDING)
+            {
                 xx -= 1;
+                break;
+            }
+            xx -= 1;
+        }
+
+        self.clear_cell(xx, y);
+        xx += 1;
+        while xx < sx {
+            if !self
+                .screen
+                .grid
+                .view_get_cell(xx, y)
+                .flags
+                .contains(GridCellFlags::PADDING)
+            {
+                break;
             }
             self.clear_cell(xx, y);
-            done = true;
+            xx += 1;
         }
-        if width != 1 || cell.data.width != 1 || cell.flags.contains(GridCellFlags::PADDING) {
-            let mut xx = x.wrapping_add(width);
-            while xx < self.screen.grid.sx() {
-                if !self
-                    .screen
-                    .grid
-                    .view_get_cell(xx, y)
-                    .flags
-                    .contains(GridCellFlags::PADDING)
-                {
-                    break;
-                }
-                self.clear_cell(xx, y);
-                done = true;
-                xx += 1;
-            }
-        }
-        done
+        true
     }
 }

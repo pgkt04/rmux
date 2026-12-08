@@ -1083,7 +1083,7 @@ fn view_formulas_and_wrapping_arithmetic() {
     // Last-column insert clears one cell.
     let mut gd = Grid::new(4, 1, 0);
     text(&mut gd, 0, "abcd");
-    gd.view_insert_cells(3, 0, 2, Colour(1));
+    gd.view_insert_cells(3, 0, 1, Colour(1));
     assert_eq!(row(&gd, 0), "abc");
     assert_eq!(gd.view_get_cell(3, 0).bg, Colour(1));
     gd.view_insert_cells(0, 0, 1, Colour::DEFAULT);

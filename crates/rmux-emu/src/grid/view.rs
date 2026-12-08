@@ -172,17 +172,14 @@ impl Grid {
     pub fn view_insert_cells(&mut self, px: u32, py: u32, nx: u32, bg: Colour) {
         let py = self.view_y(py);
         let sx = self.sx();
-        if px >= sx.wrapping_sub(1) {
-            self.clear(px, py, 1, 1, bg);
-        } else {
-            self.move_cells(
-                px.wrapping_add(nx),
-                px,
-                py,
-                sx.wrapping_sub(px).wrapping_sub(nx),
-                bg,
-            );
-        }
+        self.move_cells(
+            px.wrapping_add(nx),
+            px,
+            py,
+            sx.wrapping_sub(px).wrapping_sub(nx),
+            bg,
+        );
+        self.clear(px, py, nx, 1, bg);
     }
 
     /// `grid_view_delete_cells` (`grid-view.c:213-225`).
