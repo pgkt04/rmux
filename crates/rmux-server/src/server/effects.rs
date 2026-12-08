@@ -562,7 +562,7 @@ fn pane_effect(server: &mut Server, effect: PaneEffect) -> io::Result<()> {
             {
                 client.retval = retval;
             }
-            queue::continue_item(&mut server.queue, item);
+            queue::continue_item(server, item);
         }
         PaneEffect::CancelTimers(pane) => {
             for timer in [InputTimer::Ground, InputTimer::Requests, InputTimer::Sync] {
@@ -803,7 +803,7 @@ fn input_action(server: &mut Server, action: InputAction) -> io::Result<()> {
                         }
                         super::file::cancel(server, file);
                         server.pane_stdin_files.remove(&(pane, client, item));
-                        queue::continue_item(&mut server.queue, item);
+                        queue::continue_item(server, item);
                     }
                 },
             );
@@ -831,7 +831,7 @@ fn input_action(server: &mut Server, action: InputAction) -> io::Result<()> {
             server
                 .pane_stdin_files
                 .retain(|(_, c, q), _| *c != client || *q != item);
-            queue::continue_item(&mut server.queue, item);
+            queue::continue_item(server, item);
         }
     }
     Ok(())

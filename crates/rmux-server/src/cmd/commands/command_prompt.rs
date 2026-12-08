@@ -26,7 +26,7 @@ struct Prompt {
 impl Prompt {
     fn close(&mut self, server: &mut Server) {
         if let Some(item) = self.item.take() {
-            queue::continue_item(&mut server.queue, item);
+            queue::continue_item(server, item);
         }
     }
     fn free(&mut self, server: &mut Server) {

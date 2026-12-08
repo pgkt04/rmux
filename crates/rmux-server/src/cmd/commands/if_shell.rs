@@ -67,7 +67,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
                 let _ = server.clients.release(client);
             }
             if wait {
-                queue::continue_item(&mut server.queue, item);
+                queue::continue_item(server, item);
             }
         }
     }));
@@ -116,7 +116,7 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
             let _ = server.clients.release(client);
         }
         if wait {
-            queue::continue_item(&mut server.queue, item);
+            queue::continue_item(server, item);
         }
     }));
     match job::run(server, launch) {

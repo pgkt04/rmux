@@ -91,6 +91,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum QueueGuardState {
+    #[default]
+    None,
+    Pending,
+    Open,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct QueueItemFlags(pub u32);
 impl QueueItemFlags {
     pub const FIRED: Self = Self(1);
@@ -157,6 +164,7 @@ pub struct QueueItem {
     pub client: Option<ClientId>,
     pub target_client: Option<ClientId>,
     pub flags: QueueItemFlags,
+    pub guard: QueueGuardState,
     pub time: i64,
     pub number: u32,
     pub source: CmdFindState,
@@ -318,6 +326,7 @@ impl QueueStore {
             client: None,
             target_client: None,
             flags: QueueItemFlags::default(),
+            guard: QueueGuardState::None,
             time: 0,
             number: 0,
             source: CmdFindState::default(),
@@ -539,8 +548,44 @@ pub fn insert_after(
         .ok_or(ArenaError::StaleId)?;
     enqueue(runtime, owner, client, Some(after), batch)
 }
-pub fn continue_item(store: &mut QueueStore, id: QueueItemId) {
-    if let Some(item) = store.items.get_mut(id) {
+fn item_guard_flags(store: &QueueStore, id: QueueItemId) -> u32 {
+    store
+        .items
+        .get(id)
+        .and_then(|item| store.states.get(item.state))
+        .map_or(0, |state| {
+            u32::from(state.flags.contains(QueueStateFlags::CONTROL))
+        })
+}
+fn open_guard(runtime: &mut dyn QueueRuntime, id: QueueItemId) {
+    let Some(item) = runtime.store_mut().items.get_mut(id) else {
+        return;
+    };
+    if item.guard != QueueGuardState::Pending {
+        return;
+    }
+    item.guard = QueueGuardState::Open;
+    let flags = item_guard_flags(runtime.store(), id);
+    guard(runtime, id, ControlGuard::Begin, flags);
+}
+fn close_guard(runtime: &mut dyn QueueRuntime, id: QueueItemId, kind: ControlGuard) {
+    open_guard(runtime, id);
+    let flags = item_guard_flags(runtime.store(), id);
+    guard(runtime, id, kind, flags);
+    if let Some(item) = runtime.store_mut().items.get_mut(id) {
+        item.guard = QueueGuardState::None;
+    }
+}
+pub fn continue_item(runtime: &mut dyn QueueRuntime, id: QueueItemId) {
+    if runtime
+        .store()
+        .items
+        .get(id)
+        .is_some_and(|item| item.guard != QueueGuardState::None)
+    {
+        close_guard(runtime, id, ControlGuard::End);
+    }
+    if let Some(item) = runtime.store_mut().items.get_mut(id) {
         item.flags.remove(QueueItemFlags::WAITING);
     }
 }
@@ -826,7 +871,17 @@ fn fire_command(runtime: &mut dyn QueueRuntime, id: QueueItemId, cmd: &Command) 
             .flags
             .contains(QueueStateFlags::CONTROL),
     );
-    guard(runtime, id, ControlGuard::Begin, guard_flags);
+    if cmd.entry.flags.contains(CommandFlags::DEFERGUARD)
+        && saved.is_some_and(|c| {
+            runtime
+                .client_view(c)
+                .is_some_and(|v| v.flags.contains(ClientFlags::CONTROL))
+        })
+    {
+        runtime.store_mut().items.get_mut(id).expect("item").guard = QueueGuardState::Pending;
+    } else {
+        guard(runtime, id, ControlGuard::Begin, guard_flags);
+    }
     if saved.is_none() {
         let fallback = find::client(runtime.model(), None, None, true)
             .ok()
@@ -896,12 +951,21 @@ fn fire_command(runtime: &mut dyn QueueRuntime, id: QueueItemId, cmd: &Command) 
         .get_mut(id)
         .expect("item retained during dispatch")
         .client = saved;
+    if retval == CmdReturn::Wait
+        && runtime
+            .store()
+            .items
+            .get(id)
+            .is_some_and(|item| item.guard == QueueGuardState::Pending)
+    {
+        return retval;
+    }
     if retval == CmdReturn::Error {
         let target = hook_target(runtime, id);
         insert_hook(runtime, id, target.as_ref(), b"command-error");
-        guard(runtime, id, ControlGuard::Error, guard_flags);
+        close_guard(runtime, id, ControlGuard::Error);
     } else {
-        guard(runtime, id, ControlGuard::End, guard_flags);
+        close_guard(runtime, id, ControlGuard::End);
     }
     retval
 }
@@ -960,6 +1024,7 @@ pub fn guard(runtime: &mut dyn QueueRuntime, id: QueueItemId, guard: ControlGuar
     }
 }
 pub fn print(runtime: &mut dyn QueueRuntime, id: QueueItemId, message: &[u8]) {
+    open_guard(runtime, id);
     let client = runtime.store().items.get(id).and_then(|item| item.client);
     runtime.client_print(client, true, message);
 }
@@ -971,6 +1036,7 @@ pub fn print_data(
     print(runtime, id, buffer.data());
 }
 pub fn error(runtime: &mut dyn QueueRuntime, id: QueueItemId, message: &[u8]) {
+    open_guard(runtime, id);
     let Some(item) = runtime.store().items.get(id) else {
         return;
     };
@@ -1300,7 +1366,7 @@ mod tests {
         assert_eq!((item.time, item.number), (42, 1));
         assert!(item.flags.contains(QueueItemFlags::FIRED));
         assert_eq!(next(&mut host, Some(cid(0))), 0);
-        continue_item(&mut host.store, first);
+        continue_item(&mut host, first);
         assert_eq!(next(&mut host, Some(cid(0))), 2);
         assert_eq!(
             host.trace
@@ -1324,7 +1390,7 @@ mod tests {
         assert_eq!(host.events[0].0, ByteString::from("after-work"));
         assert!(!host.trace.iter().any(|t| t.as_bytes() == b"hook"));
         let first = host.store.global.head.unwrap();
-        continue_item(&mut host.store, first);
+        continue_item(&mut host, first);
         assert_eq!(next(&mut host, None), 3);
         assert_eq!(
             host.trace
@@ -1353,7 +1419,7 @@ mod tests {
         assert_eq!(item.owner, Some(None));
         assert_eq!(item.client, Some(fallback));
         assert_eq!(host.leases[slot], 1);
-        continue_item(&mut host.store, first);
+        continue_item(&mut host, first);
         assert_eq!(next(&mut host, None), 1);
         assert!(host.store.items.is_empty());
         assert_eq!(host.leases[slot], 0);
@@ -1743,5 +1809,101 @@ mod tests {
         let stale = host.store.empty_state().unwrap();
         host.store.free_state(stale).unwrap();
         assert_eq!(host.store.link_state(stale), Err(ArenaError::StaleId));
+    }
+    #[test]
+    fn deferred_guard_wraps_async_output_and_empty_wait() {
+        let mut host = Host::new();
+        host.flags[0].insert(ClientFlags::CONTROL);
+        let make_run_shell = || {
+            Rc::new(CommandList {
+                group: 1,
+                commands: vec![Command {
+                    entry: &super::super::metadata::CMD_RUN_SHELL,
+                    args: Args::default(),
+                    group: 1,
+                    file: None,
+                    line: 0,
+                    parse_flags: Default::default(),
+                }],
+            })
+        };
+
+        let state = host
+            .store
+            .new_state(&host.model, None, None, QueueStateFlags::CONTROL)
+            .unwrap();
+        let batch = host
+            .store
+            .get_command(make_run_shell(), Some(state))
+            .unwrap();
+        host.store.free_state(state).unwrap();
+        let first = append(&mut host, Some(cid(0)), batch).unwrap();
+        host.returns.push_back(CmdReturn::Wait);
+        assert_eq!(next(&mut host, Some(cid(0))), 0);
+        assert_eq!(host.trace, vec![ByteString::from("exec")]);
+        print(&mut host, first, b"out1");
+        print(&mut host, first, b"out2");
+        continue_item(&mut host, first);
+        assert_eq!(next(&mut host, Some(cid(0))), 0);
+        assert_eq!(
+            host.trace,
+            vec![
+                ByteString::from("exec"),
+                ByteString::from("guard:0:Begin:42:1:1"),
+                ByteString::from("print:out1"),
+                ByteString::from("print:out2"),
+                ByteString::from("guard:0:End:42:1:1"),
+            ]
+        );
+
+        host.trace.clear();
+        let state = host
+            .store
+            .new_state(&host.model, None, None, QueueStateFlags::CONTROL)
+            .unwrap();
+        let batch = host
+            .store
+            .get_command(make_run_shell(), Some(state))
+            .unwrap();
+        host.store.free_state(state).unwrap();
+        let second = append(&mut host, Some(cid(0)), batch).unwrap();
+        host.returns.push_back(CmdReturn::Wait);
+        assert_eq!(next(&mut host, Some(cid(0))), 0);
+        assert_eq!(host.trace, vec![ByteString::from("exec")]);
+        continue_item(&mut host, second);
+        assert_eq!(next(&mut host, Some(cid(0))), 0);
+        assert_eq!(
+            host.trace,
+            vec![
+                ByteString::from("exec"),
+                ByteString::from("guard:0:Begin:42:2:1"),
+                ByteString::from("guard:0:End:42:2:1"),
+            ]
+        );
+
+        host.trace.clear();
+        host.flags[0].insert(ClientFlags::READONLY);
+        let state = host
+            .store
+            .new_state(&host.model, None, None, QueueStateFlags::CONTROL)
+            .unwrap();
+        let batch = host
+            .store
+            .get_command(make_run_shell(), Some(state))
+            .unwrap();
+        host.store.free_state(state).unwrap();
+        append(&mut host, Some(cid(0)), batch).unwrap();
+        assert_eq!(next(&mut host, Some(cid(0))), 1);
+        assert_eq!(
+            host.trace,
+            vec![
+                ByteString::from("guard:0:Begin:42:3:1"),
+                ByteString::from("log:first message: client is read-only"),
+                ByteString::from("control:client is read-only"),
+                ByteString::from("exit:1"),
+                ByteString::from("event:command-error"),
+                ByteString::from("guard:0:Error:42:3:1"),
+            ]
+        );
     }
 }

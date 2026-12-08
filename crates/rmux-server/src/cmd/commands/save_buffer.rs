@@ -29,7 +29,7 @@ fn done_callback(item: QueueItemId, path: Vec<u8>) -> ClientFileCallback {
                 &concat(&[&rmux_sys::strerror(error), b": ", &path]),
             );
         }
-        queue::continue_item(&mut server.queue, item);
+        queue::continue_item(server, item);
     })
 }
 
