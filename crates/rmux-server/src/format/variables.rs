@@ -2216,8 +2216,13 @@ pub fn model_value(
         b"pane_in_mode" => FormatValue::Unsigned(pane?.modes.len() as u64),
         b"pane_mode" => bytes(&pane?.modes.first()?.name),
         b"pane_floating_flag" => {
-            pane?;
-            boolean(crate::model::pane::pane_is_floating(server, context.pane?))
+            let pane = pane?;
+            boolean(
+                pane.saved_layout_cell
+                    .or(pane.layout_cell)
+                    .and_then(|cell| server.layout_cells.get(cell))
+                    .is_some_and(|cell| cell.is_floating()),
+            )
         }
         b"pane_input_off" => boolean(pane?.flags.contains(PaneFlags::INPUTOFF)),
         b"pane_unseen_changes" => boolean(pane?.flags.contains(PaneFlags::UNSEENCHANGES)),
@@ -3651,6 +3656,76 @@ int main(int argc,char **argv) {
                 .unwrap()
                 .bytes(),
             b"0"
+        );
+    }
+
+    #[test]
+    fn pane_floating_flag_uses_saved_layout_cell_when_zoomed() {
+        use crate::layout::{self, LayoutGeometry};
+        use crate::model::{spawn::SpawnFlags, window};
+
+        let mut server = crate::model::Server::new();
+        let w = window::window_create(&mut server, 80, 24, 0, 0).unwrap();
+        let tiled =
+            window::window_add_pane(&mut server, w, None, 10, SpawnFlags::default()).unwrap();
+        window::window_set_active_pane(&mut server, w, tiled, false).unwrap();
+        layout::init(&mut server, w, tiled);
+        let g = LayoutGeometry {
+            sx: 20,
+            sy: 6,
+            xoff: 4,
+            yoff: 4,
+        };
+        let lc = layout::floating_pane(&mut server, w, Some(tiled), &g);
+        let floating =
+            window::window_add_pane(&mut server, w, Some(tiled), 10, SpawnFlags::FLOATING).unwrap();
+        layout::assign_pane(&mut server, lc, floating, false);
+        let ctx = |p| FormatContext {
+            pane: Some(p),
+            window: Some(w),
+            ..FormatContext::default()
+        };
+
+        assert_eq!(
+            model_value(&server, &ctx(tiled), b"pane_floating_flag")
+                .unwrap()
+                .bytes(),
+            b"0"
+        );
+        assert_eq!(
+            model_value(&server, &ctx(floating), b"pane_floating_flag")
+                .unwrap()
+                .bytes(),
+            b"1"
+        );
+
+        assert!(window::window_zoom(&mut server, w, floating).unwrap());
+        assert_eq!(
+            model_value(&server, &ctx(floating), b"pane_floating_flag")
+                .unwrap()
+                .bytes(),
+            b"1"
+        );
+        assert_eq!(
+            model_value(&server, &ctx(tiled), b"pane_floating_flag")
+                .unwrap()
+                .bytes(),
+            b"0"
+        );
+
+        assert!(window::window_unzoom(&mut server, w, false).unwrap());
+        assert!(window::window_zoom(&mut server, w, tiled).unwrap());
+        assert_eq!(
+            model_value(&server, &ctx(tiled), b"pane_floating_flag")
+                .unwrap()
+                .bytes(),
+            b"0"
+        );
+        assert_eq!(
+            model_value(&server, &ctx(floating), b"pane_floating_flag")
+                .unwrap()
+                .bytes(),
+            b"1"
         );
     }
 }
