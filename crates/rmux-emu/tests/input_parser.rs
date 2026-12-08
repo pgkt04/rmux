@@ -487,6 +487,28 @@ fn tab_cells_and_rep() {
 }
 
 #[test]
+fn rep_wraps_onto_next_line_when_wrap_enabled() {
+    let mut f = Fixture::new(10, 4);
+    f.run(b"\x1b[8Gz\x1b[15b");
+    assert_eq!(f.text(0), "       zzz");
+    assert_eq!(f.text(1), "zzzzzzzzzz");
+    assert_eq!(f.text(2), "");
+    assert_eq!((f.screen.cx, f.screen.cy), (10, 1));
+
+    let mut g = Fixture::new(10, 4);
+    g.run(b"0123456789\x1b[5b");
+    assert_eq!(g.text(0), "0123456789");
+    assert_eq!(g.text(1), "99999");
+    assert_eq!((g.screen.cx, g.screen.cy), (5, 1));
+
+    let mut h = Fixture::new(10, 4);
+    h.run(b"\x1b[?7l\x1b[8Gz\x1b[15b");
+    assert_eq!(h.text(0), "       zzz");
+    assert_eq!(h.text(1), "");
+    assert_eq!((h.screen.cx, h.screen.cy), (9, 0));
+}
+
+#[test]
 fn byte_split_matches_whole_stream() {
     let stream: &[u8] = b"\x1b]0;ti\x1b[1;31mAB\x1b[?1049h\x1b[2;3Hx\x1b[?1049l\xe4\xb8\xad\x1b]4;1;?;3;#010203\x07\x1b[?2031h\x1b[0m\x1bP$q q\x1b\\\x1b]133;D;3\x07\x1b[?2031l";
     let mut whole = Fixture::new(12, 5);

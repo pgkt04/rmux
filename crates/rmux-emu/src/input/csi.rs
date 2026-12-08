@@ -403,7 +403,10 @@ impl InputCtx {
                 if n == -1 {
                     return Flow::Done;
                 }
-                let m = (s.grid.sx() - s.cx) as i32;
+                let mut m = (s.grid.sx() - s.cx) as i32;
+                if s.mode.contains(ScreenMode::WRAP) {
+                    m += s.grid.sx() as i32;
+                }
                 if n > m {
                     n = m;
                 }
