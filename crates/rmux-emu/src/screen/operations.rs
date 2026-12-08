@@ -486,6 +486,7 @@ impl ScreenWriteCtx<'_> {
         }
         #[cfg(feature = "sixel")]
         self.image_check_line(y, 1);
+        self.clear_padding(x);
         self.screen.grid.view_clear(x, y, width - x, 1, bg);
         self.insert_clear(x, y, width - x, bg);
     }
@@ -499,6 +500,7 @@ impl ScreenWriteCtx<'_> {
         let y = self.screen.cy;
         #[cfg(feature = "sixel")]
         self.image_check_line(y, 1);
+        self.clear_padding(count);
         self.screen.grid.view_clear(0, y, count, 1, bg);
         self.insert_clear(0, y, count, bg);
     }
@@ -534,6 +536,7 @@ impl ScreenWriteCtx<'_> {
             self.screen.grid.view_clear_history(bg);
         } else {
             if x < width {
+                self.clear_padding(x);
                 self.screen.grid.view_clear(x, y, width - x, 1, bg);
             }
             self.screen
@@ -570,7 +573,12 @@ impl ScreenWriteCtx<'_> {
         if y > 0 {
             self.screen.grid.view_clear(0, 0, width, y, bg);
         }
-        let count = if x >= width { width } else { x + 1 };
+        let count = if x >= width {
+            width
+        } else {
+            self.clear_padding(x + 1);
+            x + 1
+        };
         self.screen.grid.view_clear(0, y, count, 1, bg);
         self.discard_rows(0, y);
         self.flush(false);
