@@ -18,7 +18,7 @@ use crate::server::operations::{
 };
 use crate::ui::scrollbar::PaneScrollbarPosition;
 
-/// `PANE_STATUS_TOP` / `PANE_STATUS_BOTTOM` as `window_get_pane_status` returns them.
+const PANE_STATUS_OFF: i64 = 0;
 const PANE_STATUS_TOP: i64 = 1;
 const PANE_STATUS_BOTTOM: i64 = 2;
 
@@ -154,7 +154,11 @@ pub fn execute(server: &mut Server, command: &Command, item: QueueItemId) -> Cmd
             .map(|p| (p.yoff, p.sy))
             .unwrap_or_default();
         let int_max = i64::from(i32::MAX);
-        let status = window_get_pane_status(server, w);
+        let status = if floating {
+            PANE_STATUS_OFF
+        } else {
+            window_get_pane_status(server, w)
+        };
         let on_border = (status == PANE_STATUS_TOP && yoff == 1)
             || (status == PANE_STATUS_BOTTOM
                 && i64::from(yoff) + i64::from(psy) == i64::from(wsy) - 1);
@@ -558,7 +562,9 @@ fn resize_tiled(server: &mut Server, client: ClientId, m: &MouseInput) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::break_pane::tests::{command, create_session, create_window, item, source};
+    use super::super::break_pane::tests::{
+        command, create_session, create_window, item, source, split,
+    };
     use super::*;
     use crate::cmd::metadata;
     use crate::ids::WinlinkId;
@@ -750,5 +756,44 @@ mod tests {
         assert_eq!(execute(&mut server, &cmd, item), CmdReturn::Normal);
         let p = server.panes.get(wp).unwrap();
         assert_eq!((p.xoff, p.yoff, p.sx, p.sy), (10, 3, 23, 12));
+    }
+
+    #[test]
+    fn floating_resize_y_ignores_pane_border_status() {
+        let (mut server, w, wl, tiled, wp) = floating_fixture(LayoutGeometry::new(20, 6, 10, 1));
+        let _bottom_tiled = split(&mut server, w, tiled);
+        let opts = server.windows.get(w).unwrap().options;
+        server
+            .options
+            .set_number_value(opts, b"pane-border-status", PANE_STATUS_TOP);
+        layout::fix_panes(&mut server, w, None);
+
+        let target = source(&server, wl, wp);
+        let queue_item = item(&mut server, target, target);
+        let cmd = command(&metadata::CMD_RESIZE_PANE, &[(b'y', Some(b"12"))]);
+        assert_eq!(execute(&mut server, &cmd, queue_item), CmdReturn::Normal);
+        assert_eq!(server.panes.get(wp).unwrap().sy, 10);
+
+        let tiled_target = source(&server, wl, tiled);
+        let tiled_item = item(&mut server, tiled_target, tiled_target);
+        let tiled_cmd = command(&metadata::CMD_RESIZE_PANE, &[(b'y', Some(b"10"))]);
+        assert_eq!(
+            execute(&mut server, &tiled_cmd, tiled_item),
+            CmdReturn::Normal
+        );
+        assert_eq!(server.panes.get(tiled).unwrap().sy, 10);
+
+        let lc = server.panes.get(wp).unwrap().layout_cell.unwrap();
+        server.layout_cells.get_mut(lc).unwrap().g.yoff = 13;
+        server
+            .options
+            .set_number_value(opts, b"pane-border-status", PANE_STATUS_BOTTOM);
+        layout::fix_panes(&mut server, w, None);
+        let shrink_cmd = command(&metadata::CMD_RESIZE_PANE, &[(b'y', Some(b"8"))]);
+        assert_eq!(
+            execute(&mut server, &shrink_cmd, queue_item),
+            CmdReturn::Normal
+        );
+        assert_eq!(server.panes.get(wp).unwrap().sy, 6);
     }
 }
