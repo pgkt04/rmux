@@ -1420,70 +1420,90 @@ fn cmd_selection_mode(server: &mut Server, cs: &mut CopyCommandContext<'_>) -> C
             data.selection.selflag = SelectionMode::Word;
         }
     } else if is(b"line") || is(b"l") {
-        let Some(data) = state::data_mut(server, cs.mode) else {
-            return Move;
-        };
-        data.selection.selflag = SelectionMode::Line;
-        if !data.selection.active {
-            return Move;
+        if let Some(data) = state::data_mut(server, cs.mode) {
+            data.selection.selflag = SelectionMode::Line;
         }
-        // Line selection normally starts with select-line, which sets up
-        // the reset positions used when the cursor changes direction. Do
-        // the same when changing an existing selection to line mode.
-        let sel = &data.selection;
-        let (fx, fy) = if sel.cursordrag == CursorDrag::Start {
-            (sel.endselx, sel.endsely)
-        } else {
-            (sel.selx, sel.sely)
-        };
-        let (mut sx, mut sy, mut ex, mut ey) = (sel.selx, sel.sely, sel.endselx, sel.endsely);
-        if ey < sy || (ey == sy && ex < sx) {
-            std::mem::swap(&mut sx, &mut ex);
-            std::mem::swap(&mut sy, &mut ey);
-        }
-        let grid = &data.backing.screen().grid;
-        let mut gr = GridReader::new(grid, sx, sy);
-        gr.cursor_start_of_line(true);
-        let (sx, sy) = gr.cursor();
-        let mut gr = GridReader::new(grid, ex, ey);
-        gr.cursor_end_of_line(true, false);
-        let (ex, ey) = gr.cursor();
-
-        let sel = &mut data.selection;
-        sel.rectflag = false;
-        sel.selrx = sx;
-        sel.selx = sx;
-        sel.selry = sy;
-        sel.sely = sy;
-        sel.endselrx = ex;
-        sel.endselx = ex;
-        sel.endselry = ey;
-        sel.endsely = ey;
-
-        let x = data.cx;
-        let y = data.backing.screen().grid.hsize() + data.cy - data.oy;
-        sel.dx = fx;
-        sel.dy = fy;
-        let dragging = sel.cursordrag != CursorDrag::None;
-        if dragging && (y < fy || (y == fy && x < fx)) {
-            sel.lineflag = LineSelectionDirection::RightToLeft;
-            sel.cursordrag = CursorDrag::Start;
-            search::scroll_to_no_redraw(server, cs.mode, sx, sy);
-        } else {
-            sel.lineflag = LineSelectionDirection::LeftToRight;
-            if dragging {
-                sel.cursordrag = CursorDrag::End;
-                let x = motion::cursor_limit(server, cs.mode, ey, false);
-                search::scroll_to_no_redraw(server, cs.mode, x, ey);
-            }
-        }
-        if state::data(server, cs.mode).is_some_and(|d| d.selection.cursordrag == CursorDrag::None)
-        {
-            select::set_selection(server, cs.mode, false, false);
-        }
-        return Redraw;
+    } else {
+        return Move;
     }
-    Move
+    let vi = motion::mode_keys(server, cs.mode) == ModeKeys::Vi;
+    let Some(data) = state::data_mut(server, cs.mode) else {
+        return Move;
+    };
+    let selflag = data.selection.selflag;
+    if selflag == SelectionMode::Char || !data.selection.active {
+        return Move;
+    }
+    let sel = &data.selection;
+    let (fx, fy) = if sel.cursordrag == CursorDrag::Start {
+        (sel.endselx, sel.endsely)
+    } else {
+        (sel.selx, sel.sely)
+    };
+    let (mut sx, mut sy, mut ex, mut ey) = (sel.selx, sel.sely, sel.endselx, sel.endsely);
+    if ey < sy || (ey == sy && ex < sx) {
+        std::mem::swap(&mut sx, &mut ex);
+        std::mem::swap(&mut sy, &mut ey);
+    }
+    let grid = &data.backing.screen().grid;
+    let mut gr = GridReader::new(grid, sx, sy);
+    if selflag == SelectionMode::Word {
+        gr.cursor_previous_word(&data.selection.separators, false, true);
+    } else {
+        gr.cursor_start_of_line(true);
+    }
+    let (sx, sy) = gr.cursor();
+    let mut gr = GridReader::new(grid, ex, ey);
+    if selflag == SelectionMode::Word {
+        gr.cursor_next_word_end(&data.selection.separators);
+        if vi {
+            gr.cursor_left(true);
+        }
+    } else {
+        gr.cursor_end_of_line(true, false);
+    }
+    let (ex, ey) = gr.cursor();
+
+    let sel = &mut data.selection;
+    sel.rectflag = false;
+    sel.selrx = sx;
+    sel.selx = sx;
+    sel.selry = sy;
+    sel.sely = sy;
+    sel.endselrx = ex;
+    sel.endselx = ex;
+    sel.endselry = ey;
+    sel.endsely = ey;
+
+    let x = data.cx;
+    let y = data.backing.screen().grid.hsize() + data.cy - data.oy;
+    sel.dx = fx;
+    sel.dy = fy;
+    let dragging = sel.cursordrag != CursorDrag::None;
+    if dragging && (y < fy || (y == fy && x < fx)) {
+        sel.lineflag = LineSelectionDirection::RightToLeft;
+        sel.cursordrag = CursorDrag::Start;
+        search::scroll_to_no_redraw(server, cs.mode, sx, sy);
+    } else {
+        sel.lineflag = LineSelectionDirection::LeftToRight;
+        if dragging {
+            sel.cursordrag = CursorDrag::End;
+            let x = if selflag == SelectionMode::Line {
+                motion::cursor_limit(server, cs.mode, ey, false)
+            } else {
+                ex
+            };
+            search::scroll_to_no_redraw(server, cs.mode, x, ey);
+        }
+    }
+    if selflag == SelectionMode::Word {
+        select::set_selection(server, cs.mode, false, true);
+    } else if state::data(server, cs.mode)
+        .is_some_and(|d| d.selection.cursordrag == CursorDrag::None)
+    {
+        select::set_selection(server, cs.mode, false, false);
+    }
+    Redraw
 }
 
 fn cmd_page_down(server: &mut Server, cs: &mut CopyCommandContext<'_>) -> CopyCommandAction {

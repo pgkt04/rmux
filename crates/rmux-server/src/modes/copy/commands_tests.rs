@@ -810,6 +810,45 @@ fn selection_mode_values() {
 }
 
 #[test]
+fn selection_mode_word_expands_and_redraws_full_screen() {
+    for vi in [false, true] {
+        let mut f = fixture(&["alpha beta gamma", "delta", "epsilon"], 20, 3, 50, vi);
+        f.run(&["history-top"]);
+        f.run_n(2, &["cursor-right"]);
+        f.run(&["begin-selection"]);
+        f.run_n(5, &["cursor-right"]);
+        f.run(&["selection-mode", "word"]);
+        let end_x = if vi { 9 } else { 10 };
+        let d = f.data();
+        assert_eq!(d.selection.selflag, SelectionMode::Word);
+        assert_eq!(d.selection.lineflag, LineSelectionDirection::LeftToRight);
+        assert_eq!((d.selection.selx, d.selection.sely), (0, 0));
+        assert_eq!((d.selection.selrx, d.selection.selry), (0, 0));
+        assert_eq!((d.selection.endselx, d.selection.endsely), (end_x, 0));
+        assert_eq!((d.selection.endselrx, d.selection.endselry), (end_x, 0));
+        assert_eq!(f.cursor(), (end_x, 0, 1));
+        assert_eq!(
+            select::get_selection(&mut f.server, f.mode).as_deref(),
+            Some(b"alpha beta".as_slice())
+        );
+
+        let data = state::data_mut(&mut f.server, f.mode).unwrap();
+        let row2 = data.backing.screen().grid.hsize() - data.oy + 2;
+        data.backing
+            .screen_mut()
+            .grid
+            .set_cells(0, row2, &DEFAULT_CELL, b"UPDATED");
+        assert!(select::update_selection(&mut f.server, f.mode, true, true));
+        let screen = state::screen(&f.server, f.mode).unwrap();
+        let mut got = Vec::new();
+        for x in 0..7 {
+            got.extend_from_slice(screen.grid.get_cell(x, 2).data.bytes());
+        }
+        assert_eq!(got, b"UPDATED");
+    }
+}
+
+#[test]
 fn select_line_and_select_word() {
     let mut f = fixture(&["abc def", "ghi"], 10, 3, 50, false);
     f.run(&["history-top"]);

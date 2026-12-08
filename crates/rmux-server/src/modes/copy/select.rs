@@ -212,7 +212,14 @@ pub fn update_selection(
     if !data.selection.active && data.selection.lineflag == LineSelectionDirection::None {
         return false;
     }
-    set_selection(server, mode, may_redraw, no_reset)
+    let changed = set_selection(server, mode, may_redraw, no_reset);
+    if may_redraw
+        && state::data(server, mode)
+            .is_some_and(|data| data.selection.selflag == SelectionMode::Word)
+    {
+        super::render::redraw_screen(server, mode);
+    }
+    changed
 }
 
 pub fn update_selection_view(
