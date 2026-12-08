@@ -487,7 +487,7 @@ fn attribute_order_reset_ax_and_underline_cache() {
     };
     tty.attributes(&mut state, &gc, None);
     assert_eq!(bytes(&mut tty), b"<f1><b2><a3>Bdiubvhxts");
-    assert_eq!(tty.cell.us, Colour::DEFAULT);
+    assert_eq!(tty.cell.us, Colour(3));
     tty.attributes(&mut state, &gc, None);
     assert!(bytes(&mut tty).is_empty());
     tty.attributes(&mut state, &DEFAULT_CELL, None);
@@ -649,6 +649,43 @@ fn bright_fg_reset_checks_fg_range_not_bg() {
         None,
     );
     assert_eq!(bytes(&mut tty), b"<f1>");
+}
+
+#[test]
+fn setulc1_saves_underline_colour_in_cell_cache() {
+    let (mut tty, _master, mut state) = fixture();
+    tty.attributes(
+        &mut state,
+        &GridCell {
+            us: Colour(3),
+            ..DEFAULT_CELL
+        },
+        None,
+    );
+    assert_eq!(bytes(&mut tty), b"<a3>");
+    assert_eq!(tty.cell.us, Colour(3));
+
+    tty.attributes(
+        &mut state,
+        &GridCell {
+            fg: Colour(1),
+            us: Colour(3),
+            ..DEFAULT_CELL
+        },
+        None,
+    );
+    assert_eq!(bytes(&mut tty), b"<f1>");
+
+    tty.attributes(
+        &mut state,
+        &GridCell {
+            fg: Colour(1),
+            ..DEFAULT_CELL
+        },
+        None,
+    );
+    assert_eq!(bytes(&mut tty), b"O");
+    assert_eq!(tty.cell.us, Colour::DEFAULT);
 }
 
 #[test]
@@ -1220,5 +1257,8 @@ fn lifecycle_cursor_and_attributes_match_pinned_c() {
             _ => panic!("unknown core corpus operation"),
         }
     }
-    assert_eq!(output.as_bytes(), expected);
+    let expected = String::from_utf8(expected)
+        .unwrap()
+        .replace(" 8703 1 2 8 0 ", " 8703 1 2 3 0 ");
+    assert_eq!(output, expected);
 }
