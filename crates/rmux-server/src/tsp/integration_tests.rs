@@ -1195,6 +1195,13 @@ fn native_status_terminal_with(term: Option<&str>) -> (Server, PaneId, FakeTermi
         "features":["edit","undo","send","settle","dock"],"credits":2});
     if let Some(term) = term {
         hello["term"] = term.into();
+        if term == "tern" {
+            hello["kinds"].as_array_mut().unwrap().push("el".into());
+            hello["features"]
+                .as_array_mut()
+                .unwrap()
+                .push("styles".into());
+        }
     }
     stock_native_with_program(hello, json!(["edit", "undo", "send"]))
 }
@@ -1511,6 +1518,58 @@ fn native_bar_click_runs_the_status_mouse_binding() {
     // `MouseDown1Status { switch-client -t= }`, `=` the clicked window.
     native_action(&mut server, &terminal, &seg["id"], "status");
     assert_eq!(server.sessions.get(session).unwrap().current, Some(second));
+}
+
+#[test]
+fn tern_layer_status_accepts_prompt_edits_and_window_clicks() {
+    let (mut server, mut terminal, session, first, second) =
+        native_two_window_bar(true, Some("tern"));
+    let window = server.winlinks.get(first).unwrap().window;
+    let pane = server.windows.get(window).unwrap().active.unwrap();
+    let open = json!({"id":"chat","mode":"inline","role":"omp.session"});
+    pane_runtime::pane_parse_buffer(&mut server, pane, &apc(b'o', &open)).unwrap();
+    settle_replay(&mut server, &mut terminal);
+    native_keys(&mut server, &mut terminal, b"\x02,");
+    native_keys(&mut server, &mut terminal, b"\x15");
+    let id = terminal.focus.clone().unwrap();
+    let layer = node_mut(terminal.tree.as_mut().unwrap(), "layer").unwrap();
+    assert_eq!(node_mut(layer, &id).unwrap()["k"], "input");
+    native_event(
+        &mut server,
+        &mut terminal,
+        json!({
+            "ev":"edit", "id":id, "from":0, "to":0, "len":0, "text":"renamed", "cursor":7
+        }),
+    );
+    assert_eq!(native_prompt_props(&mut terminal)["text"], "renamed");
+    native_keys(&mut server, &mut terminal, b"\r");
+    assert_eq!(server.windows.get(window).unwrap().name, b"renamed");
+    let layer = node_mut(terminal.tree.as_mut().unwrap(), "layer").unwrap();
+    let strip = node_mut(layer, "rmux:bar:0").unwrap();
+    let seg = strip["c"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seg| {
+            let label: String = seg["c"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|run| run["p"]["text"].as_str())
+                .collect();
+            label.trim_start().starts_with("1:logs")
+        })
+        .expect("clickable logs window in layer status strip");
+    assert_eq!(seg["p"]["actions"]["click"], "status");
+    let seg_id = seg["id"].clone();
+    native_action(&mut server, &terminal, &seg_id, "status");
+    assert_eq!(server.sessions.get(session).unwrap().current, Some(second));
+    terminal.pump(&mut server);
+    switch_window(&mut server, &mut terminal, b"\x020");
+    settle_replay(&mut server, &mut terminal);
+    let tree = terminal.tree.as_mut().unwrap();
+    assert!(node_mut(node_mut(tree, "layer").unwrap(), "rmux:bar").is_some());
+    assert!(node_mut(node_mut(tree, "dock").unwrap(), "rmux:bar").is_none());
 }
 
 #[test]

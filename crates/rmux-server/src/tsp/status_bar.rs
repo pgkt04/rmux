@@ -1,5 +1,5 @@
 // rmux extension: a native client sees its status line as a TSP status strip
-// in the projected surface's dock, since the projection covers the whole tty.
+// in the projected surface, since the projection covers the whole tty.
 use super::wire::Hello;
 use crate::{
     client::{Client, ClientFlags, KeyEvent, keys::handle_key},
@@ -23,6 +23,17 @@ use std::fmt::Write;
 
 pub const BAR_ID: &str = "rmux:bar";
 pub const BAR_SHEET: &str = "rmux-bar";
+pub(super) const BAR_SPACE: &str = "rmux:bar:space";
+// Tern scopes a program sheet to descendants of the regions. Position the
+// child of the pane-sized layer, not the dock or the region itself. The other
+// layer children (pickers, modal backdrops, etc.) paint after this one.
+pub(super) const LAYER_BAR_CSS: &str = concat!(
+    "[data-id='rmux:bar']{position:absolute;left:0;right:0;bottom:0;max-width:none!important;margin:0!important;pointer-events:auto}",
+    "[data-id='rmux:bar:space']{visibility:hidden;pointer-events:none}",
+    "[data-id='rmux:bar:space']>.sf-status{border:0!important;margin:0!important}",
+    // The native input well takes one line in the region's font, plus 8px.
+    "[data-id='rmux:bar']>.sf-input,[data-role='rmux.prompt-space']{height:calc(var(--sf-lh) + 8px)}",
+);
 /// The `click` action of a segment drawn from a status range.
 pub const BAR_ACTION: &str = "status";
 /// The chat skins hold dock strips to the transcript measure; the bar spans
@@ -38,6 +49,16 @@ pub fn supported(hello: &Hello) -> bool {
         && ["col", "status", "seg"]
             .iter()
             .all(|kind| hello.kinds.contains(kind))
+}
+
+/// Work around the dock following the welcome seat in Tern's inline omp
+/// chat. Other surfaces and hosts (including rs-ttyd) keep their dock.
+pub(super) fn in_layer(hello: &Hello, inline: bool, open: &Value) -> bool {
+    inline
+        && open["role"] == "omp.session"
+        && hello.term.as_deref() == Some("tern")
+        && hello.features.contains("styles")
+        && hello.kinds.contains("el")
 }
 
 /// Redraw the client's status line and give it to its projection. True when
