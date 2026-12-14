@@ -4,7 +4,7 @@ use super::{
     blobs::TspBlobStore,
     document::{ApplyResult, TspDocument},
     replay,
-    status_bar::{BAR_CSS, BAR_ID, BAR_SHEET},
+    status_bar::{BAR_CSS, BAR_ID, BAR_SHEET, BAR_SPACE, LAYER_BAR_CSS},
     wire::{Frame, JOINED_LIMIT, WireMessage},
 };
 use crate::ids::{PaneId, TimerId};
@@ -75,7 +75,6 @@ struct ReplayCursor {
     parents: Option<Topology>,
     root_props: BTreeSet<String>,
     sheets: BTreeSet<String>,
-    bar_dock: bool,
     bar_sheet: Option<String>,
     /// Next `replay_piece` index. The frame is last and is the only piece that
     /// publishes ack coverage.
@@ -199,11 +198,14 @@ pub struct Projection {
     /// Sheet name -> latest css; `None` deletes the sheet.
     pending_sheets: Vec<(String, Option<String>)>,
     sheets: BTreeSet<String>,
-    /// The client's status line, kept as the last child of the outer `dock`.
+    /// The client's status line. Normally last in the dock; Tern's inline
+    /// chat gets the bar in the layer, with only its size left in the dock.
     bar: Option<Value>,
     bar_dirty: bool,
-    /// The outer `dock` exists only to hold the bar: the document has none.
-    bar_dock: bool,
+    // Only a different row layout needs new sizing boxes, not each clock
+    // tick or edit of the real prompt. Removing a subtree walks the topology.
+    bar_space_dirty: bool,
+    pub(super) bar_in_layer: bool,
     /// The client takes program sheets, so the bar can span the pane.
     pub bar_styles: bool,
     bar_css: String,
@@ -260,7 +262,8 @@ impl Projection {
             sheets: BTreeSet::new(),
             bar: None,
             bar_dirty: false,
-            bar_dock: false,
+            bar_space_dirty: false,
+            bar_in_layer: false,
             bar_styles: false,
             bar_css: BAR_CSS.to_owned(),
             bar_sheet: None,
@@ -293,12 +296,25 @@ impl Projection {
         if self.bar == bar {
             return false;
         }
+        if self.bar_in_layer {
+            self.bar_space_dirty |=
+                match (&self.bar, &bar) {
+                    (Some(old), Some(new)) => !bar_rows(old)
+                        .iter()
+                        .map(|row| &row["k"])
+                        .eq(bar_rows(new).iter().map(|row| &row["k"])),
+                    _ => true,
+                };
+        }
         self.bar = bar;
         self.bar_dirty = true;
         true
     }
 
-    pub(crate) fn set_bar_css(&mut self, css: String) -> bool {
+    pub(crate) fn set_bar_css(&mut self, mut css: String) -> bool {
+        if self.bar_in_layer {
+            css.push_str(LAYER_BAR_CSS);
+        }
         if self.bar_css == css {
             return false;
         }
@@ -775,8 +791,13 @@ impl Projection {
         let (parents, canonical_props, canonical_ops) = document.replay_topology(&self.outer);
         let mut parents = Topology::from(parents);
         let prefix_ops = before.len() + canonical_ops;
-        let mut frame = OuterOps::new(&self.outer, &mut parents, canonical_props, false);
-        frame.place_bar(self.bar.as_ref(), true);
+        let mut frame = OuterOps::new(&self.outer, &mut parents, canonical_props);
+        frame.place_bar(
+            self.bar.as_ref(),
+            true,
+            self.bar_in_layer.then_some(true),
+            document,
+        );
         for pending in &self.pending {
             if !is_transient_view(&pending.value)
                 || !document.has(pending.value[1].as_str().unwrap_or(""))
@@ -793,7 +814,6 @@ impl Projection {
             operations,
             mut bar_ops,
             root_props,
-            bar_dock,
             ..
         } = frame;
         let encoded = document.replay_frame(&self.outer, sequence, now_ms, &before, &ops);
@@ -881,7 +901,6 @@ impl Projection {
             parents: Some(parents),
             root_props,
             sheets,
-            bar_dock,
             bar_sheet,
             sent_prefix: 0,
         });
@@ -901,29 +920,28 @@ impl Projection {
         next_sequence: u64,
     ) -> Result<Option<PreparedSend>, ProjectionError> {
         let visibility = self.visibility_dirty.then(|| self.visibility_op());
-        let mut frame = OuterOps::new(
-            &self.outer,
-            &mut self.parents,
-            self.root_props.clone(),
-            self.bar_dock,
-        );
+        let mut frame = OuterOps::new(&self.outer, &mut self.parents, self.root_props.clone());
         if let Some(op) = visibility {
             frame.push(op, Vec::new());
         }
+        let had_prompt = frame.parents.has_prompt();
         for pending in &self.pending {
             let mut value = pending.value.clone();
             rewrite_operation(&mut value, &self.logical, &self.outer);
             frame.push_program(value, pending.sources.clone());
         }
-        let had_prompt = frame.parents.has_prompt();
-        frame.place_bar(self.bar.as_ref(), self.bar_dirty);
+        frame.place_bar(
+            self.bar.as_ref(),
+            self.bar_dirty,
+            self.bar_in_layer.then_some(self.bar_space_dirty),
+            document,
+        );
         frame.focus_status(self.bar.as_ref(), had_prompt, document.focus.as_deref());
         let OuterOps {
             ops,
             operations,
             bar_ops,
             root_props,
-            bar_dock,
             ..
         } = frame;
         let Some(revision) = self
@@ -984,7 +1002,6 @@ impl Projection {
             parents: None,
             root_props,
             sheets,
-            bar_dock,
             bar_sheet,
             sent_prefix: 0,
         });
@@ -1164,7 +1181,6 @@ impl Projection {
         self.sheets = cursor.sheets;
         self.admitted_blobs
             .extend(cursor.plan.blobs.iter().map(|blob| blob.id.clone()));
-        self.bar_dock = cursor.bar_dock;
         self.bar_sheet = cursor.bar_sheet;
         self.listening = cursor.listening;
         if self.listening {
@@ -1180,6 +1196,7 @@ impl Projection {
         self.pending_revision = None;
         self.snapshot_needed = false;
         self.bar_dirty = false;
+        self.bar_space_dirty = false;
         self.visibility_dirty = false;
     }
 
@@ -1366,15 +1383,9 @@ struct OuterOps<'a> {
     bar_ops: Vec<usize>,
     parents: &'a mut Topology,
     root_props: BTreeSet<String>,
-    bar_dock: bool,
 }
 impl<'a> OuterOps<'a> {
-    fn new(
-        outer: &'a str,
-        parents: &'a mut Topology,
-        root_props: BTreeSet<String>,
-        bar_dock: bool,
-    ) -> Self {
+    fn new(outer: &'a str, parents: &'a mut Topology, root_props: BTreeSet<String>) -> Self {
         Self {
             outer,
             ops: Vec::new(),
@@ -1382,7 +1393,6 @@ impl<'a> OuterOps<'a> {
             bar_ops: Vec::new(),
             parents,
             root_props,
-            bar_dock,
         }
     }
     fn push(&mut self, op: Value, sources: Vec<SourceOp>) {
@@ -1397,22 +1407,71 @@ impl<'a> OuterOps<'a> {
     fn child_of(&self, id: &str, parent: &str) -> bool {
         self.parents.get(id).is_some_and(|p| p == parent)
     }
-    /// The program's own dock replaces the bar's; its appends land above the bar.
+    /// A program add accepted into the canonical document can't replace an
+    /// existing region. If the outer already has it, rmux made it. Appends
+    /// to the dock still land before the bar (or its height reservation).
     fn push_program(&mut self, mut op: Value, sources: Vec<SourceOp>) {
-        let inserts = matches!(op_name(&op), Some("add" | "move"));
-        if self.bar_dock && op_name(&op) == Some("add") && op[1] == "dock" && op[2] == self.outer {
-            self.push_bar(json!(["del", "dock"]));
-            self.bar_dock = false;
+        if op_name(&op) == Some("add")
+            && op[2] == self.outer
+            && let Some(region @ ("dock" | "layer")) = op[1].as_str()
+            && self.child_of(region, self.outer)
+        {
+            self.push_bar(json!(["del", region]));
         }
-        if inserts && op[2] == "dock" && op[3].is_null() && self.child_of(BAR_ID, "dock") {
-            op[3] = BAR_ID.into();
+        if matches!(op_name(&op), Some("add" | "move")) && op[2] == "dock" && op[3].is_null() {
+            if self.child_of(BAR_ID, "dock") {
+                op[3] = BAR_ID.into();
+            } else if self.child_of(BAR_SPACE, "dock") {
+                op[3] = BAR_SPACE.into();
+            }
         }
         self.push(op, sources);
     }
-    /// Put `bar` last in `dock`, or take it out. `replace` resends a bar that is
-    /// already there.
-    fn place_bar(&mut self, bar: Option<&Value>, replace: bool) {
-        let present = self.child_of(BAR_ID, "dock");
+
+    fn add_in_region(&mut self, region: &str, before: Option<&str>, node: &Value) {
+        if self.child_of(region, self.outer) {
+            self.push_bar(json!(["add", node["id"], region, before, node]));
+        } else {
+            self.push_bar(json!(["add", region, self.outer, null,
+                {"id":region,"k":"col","c":[node]}]));
+        }
+    }
+
+    fn remove_from_region(&mut self, region: &str, id: &str, document: &TspDocument) {
+        if self.child_of(id, region) {
+            self.push_bar(json!([
+                "del",
+                if document.has(region) { id } else { region }
+            ]));
+        }
+    }
+
+    fn place_bar(
+        &mut self,
+        bar: Option<&Value>,
+        replace: bool,
+        replace_space: Option<bool>,
+        document: &TspDocument,
+    ) {
+        let region = if replace_space.is_some() {
+            "layer"
+        } else {
+            "dock"
+        };
+        if let Some(replace_space) = replace_space {
+            let reserved = self.child_of(BAR_SPACE, "dock");
+            match bar {
+                Some(bar) if !reserved || replace_space => {
+                    if reserved {
+                        self.push_bar(json!(["del", BAR_SPACE]));
+                    }
+                    self.add_in_region("dock", None, &bar_space(bar));
+                }
+                None => self.remove_from_region("dock", BAR_SPACE, document),
+                _ => {}
+            }
+        }
+        let present = self.child_of(BAR_ID, region);
         match bar {
             Some(bar)
                 if present
@@ -1465,20 +1524,14 @@ impl<'a> OuterOps<'a> {
                 if present {
                     self.push_bar(json!(["del", BAR_ID]));
                 }
-                if self.child_of("dock", self.outer) {
-                    self.push_bar(json!(["add", BAR_ID, "dock", null, bar]));
+                let before = if region == "layer" {
+                    document.first_child(region)
                 } else {
-                    self.push_bar(json!(["add", "dock", self.outer, null,
-                        {"id": "dock", "k": "col", "c": [bar]}]));
-                    self.bar_dock = true;
-                }
+                    None
+                };
+                self.add_in_region(region, before, bar);
             }
-            None if self.bar_dock => {
-                self.push_bar(json!(["del", "dock"]));
-                self.bar_dock = false;
-            }
-            None if present => self.push_bar(json!(["del", BAR_ID])),
-            None => {}
+            None => self.remove_from_region(region, BAR_ID, document),
         }
     }
 
@@ -1502,6 +1555,31 @@ impl<'a> OuterOps<'a> {
             ]));
         }
     }
+}
+
+fn bar_rows(bar: &Value) -> &[Value] {
+    bar["c"]
+        .as_array()
+        .expect("bar is a column of status or prompt rows")
+}
+
+/// Only the row boxes determine the bar's height: Tern sizes a `status`
+/// as a strip and never wraps its segments. Don't duplicate text, actions
+/// or an editable field into the dock just to reserve that space.
+fn bar_space(bar: &Value) -> Value {
+    let rows: Vec<_> = bar_rows(bar)
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let id = format!("{BAR_SPACE}:{i}");
+            if row["k"] == "input" {
+                json!({"id":id, "k":"el", "p":{"tag":"div","role":"rmux.prompt-space"}})
+            } else {
+                json!({"id":id, "k":"status"})
+            }
+        })
+        .collect();
+    json!({"id":BAR_SPACE, "k":"col", "c":rows})
 }
 
 fn op_name(op: &Value) -> Option<&str> {
@@ -3092,6 +3170,252 @@ mod tests {
         p.reconcile();
         let (replayed, _) = send(&mut p, &d);
         assert!(!replayed.iter().any(|message| message.verb == b's'));
+    }
+
+    fn status_rows(n: usize) -> Value {
+        let rows: Vec<_> = (0..n)
+            .map(|i| {
+                json!({
+                    "id":format!("{BAR_ID}:{i}"), "k":"status", "c":[{
+                        "id":format!("{BAR_ID}:{i}:0"), "k":"seg",
+                        "p":{"text":"work", "actions":{"click":"status"}}
+                    }]
+                })
+            })
+            .collect();
+        json!({"id":BAR_ID,"k":"col","c":rows})
+    }
+
+    fn layer_projection(term: Option<&str>, inline: bool, role: &str, styles: bool) -> Projection {
+        let mut p = projection(2);
+        let host = serde_json::from_value(json!({
+            "v":1, "term":term, "features":if styles { vec!["styles","dock"] } else { vec!["dock"] },
+            "kinds":["el","status","seg","col","input"]
+        })).unwrap();
+        p.inline = inline;
+        p.bar_styles = styles;
+        p.bar_in_layer = super::super::status_bar::in_layer(&host, inline, &json!({"role":role}));
+        p.set_bar_css(BAR_CSS.to_owned());
+        p.set_bar(Some(status_rows(1)));
+        p
+    }
+
+    fn draw_outer(p: &mut Projection, d: &TspDocument, view: &mut TspDocument) -> Value {
+        let (messages, coverage) = send(p, d);
+        let frame: Frame = serde_json::from_value(frame(&messages)).unwrap();
+        let applied = view.apply_frame(&frame, 0).unwrap();
+        assert!(applied.errors.is_empty(), "{:?}", applied.errors);
+        p.ack(coverage.sequence).unwrap();
+        json!(frame.ops)
+    }
+
+    fn child_ids(doc: &TspDocument, region: &str) -> Vec<String> {
+        doc.get(region, 0)
+            .and_then(|node| {
+                node["c"].as_array().map(|children| {
+                    children
+                        .iter()
+                        .map(|n| n["id"].as_str().unwrap().to_owned())
+                        .collect()
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn only_styled_tern_inline_omp_uses_the_layer() {
+        let d = TspDocument::new("s");
+        for (term, inline, role, styles, layer) in [
+            (Some("tern"), true, "omp.session", true, true),
+            (Some("rsttyd"), true, "omp.session", true, false),
+            (None, true, "omp.session", true, false),
+            (Some("tern"), false, "omp.session", true, false),
+            (Some("tern"), true, "other", true, false),
+            (Some("tern"), true, "omp.session", false, false),
+        ] {
+            let mut p = layer_projection(term, inline, role, styles);
+            let mut view = TspDocument::new("outer");
+            let (msgs, _) = send(&mut p, &d);
+            let applied = view
+                .apply_frame(&serde_json::from_value(frame(&msgs)).unwrap(), 0)
+                .unwrap();
+            assert!(applied.errors.is_empty());
+            assert_eq!(
+                child_ids(&view, "dock"),
+                [if layer { BAR_SPACE } else { BAR_ID }]
+            );
+            assert_eq!(view.has("layer"), layer);
+            let styled = msgs.iter().filter(|m| m.verb == b's').any(|m| {
+                let sheet: Value = serde_json::from_slice(&m.body).unwrap();
+                sheet["css"].as_str().unwrap().contains("position:absolute")
+            });
+            assert_eq!(styled, layer);
+            if layer {
+                assert_eq!(child_ids(&view, "layer"), [BAR_ID]);
+                assert_eq!(
+                    view.get("rmux:bar:0:0", 0).unwrap()["p"]["actions"]["click"],
+                    "status"
+                );
+            }
+        }
+        assert!(!d.has("layer") && !d.has("dock"));
+    }
+
+    #[test]
+    fn layer_bar_keeps_overlays_above_it_and_the_composer_clear() {
+        let mut p = layer_projection(Some("tern"), true, "omp.session", true);
+        let mut d = TspDocument::new("s");
+        let mut view = TspDocument::new("outer");
+        draw_outer(&mut p, &d, &mut view);
+        apply(
+            &mut p,
+            &mut d,
+            1,
+            vec![
+                json!(["add","main","s",null,{"id":"main","k":"col","c":[{"id":"w","k":"card","p":{"role":"omp.welcome"}}]}]),
+                json!(["add","dock","s",null,{"id":"dock","k":"col","c":[{"id":"editor","k":"editor"}]}]),
+                json!(["add","layer","s",null,{"id":"layer","k":"col","c":[{"id":"modal","k":"overlay","p":{"modal":true}}]}]),
+                json!(["focus", "editor"]),
+            ],
+        );
+        draw_outer(&mut p, &d, &mut view);
+        assert_eq!(child_ids(&view, "dock"), ["editor", BAR_SPACE]);
+        assert_eq!(child_ids(&view, "layer"), [BAR_ID, "modal"]);
+        assert_eq!(view.get("w", 0), d.get("w", 0));
+
+        p.hide();
+        draw_outer(&mut p, &d, &mut view);
+        assert!(view.suspended);
+        apply(
+            &mut p,
+            &mut d,
+            2,
+            vec![
+                json!(["add","picker","layer","modal",{"id":"picker","k":"picker"}]),
+                json!(["add","st","dock",null,{"id":"st","k":"text"}]),
+            ],
+        );
+        // Both changes are queued while the single-line bar is still on the host.
+        p.set_bar(None);
+        p.set_bar(Some(status_rows(3)));
+        p.reveal();
+        draw_outer(&mut p, &d, &mut view);
+        assert!(!view.suspended);
+        assert_eq!(child_ids(&view, "dock"), ["editor", "st", BAR_SPACE]);
+        assert_eq!(child_ids(&view, "layer"), [BAR_ID, "picker", "modal"]);
+        assert_eq!(child_ids(&view, BAR_SPACE).len(), 3);
+        for row in view.get(BAR_SPACE, 0).unwrap()["c"].as_array().unwrap() {
+            assert_eq!(row["k"], "status");
+            assert!(row.get("c").is_none() && row["p"]["actions"].is_null());
+        }
+        assert!(!d.has(BAR_SPACE) && !d.has(BAR_ID));
+        let snap = view.snapshot(0);
+        p.reconcile();
+        draw_outer(&mut p, &d, &mut view);
+        assert_eq!(view.snapshot(0), snap);
+        p.set_bar(None);
+        draw_outer(&mut p, &d, &mut view);
+        assert_eq!(child_ids(&view, "dock"), ["editor", "st"]);
+        assert_eq!(child_ids(&view, "layer"), ["picker", "modal"]);
+        apply(
+            &mut p,
+            &mut d,
+            3,
+            vec![json!(["del", "dock"]), json!(["del", "layer"])],
+        );
+        p.set_bar(Some(status_rows(1)));
+        draw_outer(&mut p, &d, &mut view);
+        assert_eq!(child_ids(&view, "layer"), [BAR_ID]);
+        assert_eq!(child_ids(&view, "dock"), [BAR_SPACE]);
+        p.set_bar(None);
+        draw_outer(&mut p, &d, &mut view);
+        assert!(!view.has("dock") && !view.has("layer"));
+    }
+
+    #[test]
+    fn layer_prompt_updates_in_place_and_restores_application_focus() {
+        let mut p = layer_projection(Some("tern"), true, "omp.session", true);
+        let mut d = TspDocument::new("s");
+        let mut view = TspDocument::new("outer");
+        apply(
+            &mut p,
+            &mut d,
+            1,
+            vec![
+                json!(["add","dock","s",null,{"id":"dock","k":"col","c":[{"id":"ed","k":"editor"}]}]),
+                json!(["focus", "ed"]),
+            ],
+        );
+        let prompt = "rmux:prompt:3";
+        let mut bar = status_rows(1);
+        bar["c"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":prompt,"k":"input","p":{"text":"ren"}}));
+        p.set_bar(Some(bar.clone()));
+        draw_outer(&mut p, &d, &mut view);
+        assert_eq!(view.focus.as_deref(), Some(prompt));
+        let space = view.get(BAR_SPACE, 0).unwrap();
+        assert_eq!(space["c"][1]["k"], "el");
+        assert_eq!(space["c"][1]["p"]["role"], "rmux.prompt-space");
+        bar["c"][1]["p"] = json!({"text":"rename","readonly":true});
+        p.set_bar(Some(bar));
+        let ops = draw_outer(&mut p, &d, &mut view);
+        assert!(
+            ops.as_array()
+                .unwrap()
+                .iter()
+                .any(|op| op[0] == "set" && op[1] == prompt)
+        );
+        assert!(
+            !ops.as_array().unwrap().iter().any(
+                |op| op[0] == "del" && (op[1] == BAR_ID || op[1] == prompt || op[1] == "layer")
+            )
+        );
+        assert_eq!(view.get(prompt, 0).unwrap()["p"]["text"], "rename");
+        assert_eq!(view.focus.as_deref(), Some(prompt));
+        p.set_bar(Some(status_rows(1)));
+        draw_outer(&mut p, &d, &mut view);
+        assert_eq!(view.focus.as_deref(), Some("ed"));
+        assert!(!view.has(prompt));
+        assert_eq!(child_ids(&view, BAR_SPACE).len(), 1);
+    }
+
+    #[test]
+    fn reopened_adopted_chat_rebuilds_bar_without_touching_retained_transcript() {
+        use super::super::surface::SurfaceStore;
+        let mut surfaces = SurfaceStore::new();
+        let open = json!({"id":"s","mode":"inline","role":"omp.session"});
+        let id = surfaces.open(&open, Some(1)).unwrap().opened.unwrap();
+        let d = &mut surfaces.get_mut(id).unwrap().document;
+        let mut p = layer_projection(Some("tern"), true, "omp.session", true);
+        apply(
+            &mut p,
+            d,
+            1,
+            vec![
+                json!(["add","main","s",null,{"id":"main","k":"col","c":[{"id":"w","k":"card","p":{"role":"omp.welcome"}}]}]),
+                json!(["add","layer","s",null,{"id":"layer","k":"col","c":[{"id":"old","k":"picker"}]}]),
+            ],
+        );
+        draw_outer(&mut p, d, &mut TspDocument::new("outer"));
+        surfaces.close("s", true);
+        let adopted = surfaces
+            .open(&json!({"id":"s","adopt":true}), None)
+            .unwrap()
+            .opened
+            .unwrap();
+        assert_eq!(adopted, id);
+        let s = surfaces.get(id).unwrap();
+        let mut reopened =
+            layer_projection(Some("tern"), true, s.open["role"].as_str().unwrap(), true);
+        let mut view = TspDocument::new("outer");
+        draw_outer(&mut reopened, &s.document, &mut view);
+        assert_eq!(view.get("main", 0), s.document.get("main", 0));
+        assert!(!view.has("old"));
+        assert_eq!(child_ids(&view, "layer"), [BAR_ID]);
+        assert_eq!(child_ids(&view, "dock"), [BAR_SPACE]);
+        assert!(!s.document.has("dock") && !s.document.has("layer"));
     }
 
     #[test]

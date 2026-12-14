@@ -95,6 +95,9 @@ impl TspDocument {
     pub fn has(&self, id: &str) -> bool {
         self.nodes.contains_key(id)
     }
+    pub(super) fn first_child(&self, id: &str) -> Option<&str> {
+        self.nodes.get(id)?.children.first().map(String::as_str)
+    }
     fn node(&self, id: &str) -> Result<&Node, String> {
         self.nodes.get(id).ok_or_else(|| format!("unknown id {id}"))
     }

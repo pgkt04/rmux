@@ -351,8 +351,13 @@ fallback. The
 outer surface hides cell status, borders, titles, and scrollbars without
 changing saved options or layout. A native viewer gets the shown pane's reported
 directory even with `set-titles` off. If terminfo lacks the path capabilities,
-rmux writes OSC 7 directly. Its native dock includes the status strip and
-active prompt/message; prefix keys remain rmux input. With `styles` and `el`,
+rmux writes OSC 7 directly. The native status strip includes the active
+prompt/message; prefix keys remain rmux input. It follows the program's last
+dock row except on an inline `omp.session` in Tern with `styles` and `el`:
+there it is pinned to the bottom of the pane's `layer`, beneath the program's
+overlays. Inert row boxes in the `dock` reserve its height without lifting
+the strip when Tern seats the composer over the welcome card. rs-ttyd keeps
+the real bar in its dock. With `styles` and `el`,
 the strip projects color/attribute runs from the same rendered status grid as
 the tty, retaining inline styles and highlighted padding. Tern collapses white
 space by the segment's `white-space`, so the sheet sets `pre` on segments, not
