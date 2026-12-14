@@ -554,6 +554,10 @@ fn open_projection(
 ) -> bool {
     let state = server.panes.get(pane).and_then(|p| p.tsp.as_ref());
     let hello = state.map(|s| s.program_hello.clone()).unwrap_or_default();
+    let in_layer = state
+        .and_then(|s| s.surfaces.get(handle))
+        .zip(server.clients.get(id).and_then(|c| c.tsp.hello()))
+        .is_some_and(|(surface, host)| super::status_bar::in_layer(host, inline, &surface.open));
     let blobs = server
         .clients
         .get(id)
@@ -615,6 +619,7 @@ fn open_projection(
     }
     let mut projection = Projection::new(pane, logical, outer, generation, credits);
     projection.inline = inline;
+    projection.bar_in_layer = in_layer;
     c.tsp.projection = Some(projection);
     if let Some(token) = awaiting {
         let timeout = super::client_runtime::time_blob_wait(server, id, token);
