@@ -185,6 +185,8 @@ pub struct Hello {
     pub dark: Option<bool>,
     #[serde(default, rename = "reduceMotion")]
     pub reduce_motion: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hour12: Option<bool>,
 }
 fn default_apc() -> usize {
     65536
@@ -202,6 +204,7 @@ pub struct DisplayContract {
     pub cell: Option<Value>,
     pub dark: Option<bool>,
     pub reduce_motion: Option<bool>,
+    pub hour12: Option<bool>,
 }
 impl DisplayContract {
     /// [`Self::intersect`] gives a contract for these viewers.
@@ -230,10 +233,25 @@ impl DisplayContract {
             cell: first.cell.clone(),
             dark: first.dark,
             reduce_motion: first.reduce_motion,
+            hour12: first.hour12,
         })
     }
     pub fn hello(&self, epoch: u64) -> Value {
-        json!({"r":"hello","v":1,"term":"rmux","version":env!("CARGO_PKG_VERSION"),"kinds":self.kinds,"features":self.features,"apc":self.apc,"credits":self.credits,"cols":self.cols,"cell":self.cell,"dark":self.dark,"reduceMotion":self.reduce_motion,"rmux":{"broker":1,"epoch":epoch,"strictCredits":true}})
+        let mut hello = json!({"r":"hello","v":1,"term":"rmux","version":env!("CARGO_PKG_VERSION"),"kinds":self.kinds,"features":self.features,"apc":self.apc,"credits":self.credits,"cols":self.cols,"rmux":{"broker":1,"epoch":epoch,"strictCredits":true}});
+        if let Some(cell) = &self.cell {
+            hello["cell"] = cell.clone();
+        }
+        let settings = [
+            ("dark", self.dark),
+            ("reduceMotion", self.reduce_motion),
+            ("hour12", self.hour12),
+        ];
+        for (key, value) in settings {
+            if let Some(value) = value {
+                hello[key] = value.into();
+            }
+        }
+        hello
     }
 }
 pub fn probe_reply(epoch: u64, native: bool, accepted: Option<bool>) -> Value {

@@ -1542,6 +1542,36 @@ mod tests {
         assert_eq!(hello["features"], json!(["pace"]));
     }
 
+    fn has_null(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Null => true,
+            serde_json::Value::Array(items) => items.iter().any(has_null),
+            serde_json::Value::Object(fields) => fields.values().any(has_null),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn program_hello_leaves_out_settings_the_viewer_left_out() {
+        let tern = json!({"r":"hello","v":1,"term":"tern","ver":"0.9.56",
+            "features":["edit","undo","send","settle"],"apc":65536,"credits":2,"cols":136,
+            "cell":{"w":17,"h":35},"dark":true,"hour12":true});
+        let hello = program_hello_reply(&[tern]);
+        assert!(hello.get("reduceMotion").is_none(), "{hello}");
+        assert!(!has_null(&hello), "{hello}");
+        assert_eq!(hello["dark"], json!(true));
+        assert_eq!(hello["hour12"], json!(true));
+    }
+
+    #[test]
+    fn program_hello_keeps_a_false_setting_without_the_missing_ones() {
+        let viewer = json!({"v":1,"kinds":["col"],"credits":2,"reduceMotion":false});
+        let hello = program_hello_reply(&[viewer]);
+        assert_eq!(hello["reduceMotion"], json!(false));
+        assert!(hello.get("cell").is_none(), "{hello}");
+        assert!(hello.get("dark").is_none(), "{hello}");
+    }
+
     #[test]
     fn native_only_pane_note_lasts_while_the_surface_is_live() {
         let (mut server, pane, session) = fixture();
