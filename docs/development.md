@@ -579,6 +579,9 @@ shown surface goes to the program, except from a read-only client, for a node
 the document lacks, `edit`/`undo`/`send` the program's hello does not list,
 and the names the broker itself sends (`theme`, `motion`, `features`,
 `rmux-*`). A `checkout` event without `sf` refers to the shown surface.
+An `error` about a program's sheet (`sheet`) or node (`id`) goes to the program
+and changes nothing else: the host skipped that part and still draws the
+surface.
 Names come from a terminal: one that is empty or over 64 bytes is
 ignored, as is a new one once the table holds 256.
 A macOS pty moves at most 1 KiB per read or write, so a pane read drains what is
