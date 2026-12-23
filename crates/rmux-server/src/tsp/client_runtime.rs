@@ -851,11 +851,12 @@ fn aside_event(server: &mut Server, client: ClientId, sf: &str, name: &str, valu
         }
         "gone" => client_gone(server, client, pane, surface_id, value),
         "error" => {
-            let mapped = server
-                .clients
-                .get(client)
-                .and_then(|c| c.tsp.slot(slot))
-                .map(|p| p.map_error(value));
+            let projection = server.clients.get(client).and_then(|c| c.tsp.slot(slot));
+            if let Some(error) = projection.and_then(|p| p.view_error(value)) {
+                broker::event(server, pane, &error);
+                return;
+            }
+            let mapped = projection.map(|p| p.map_error(value));
             if let Some(Ok(Some(error))) = mapped {
                 broker::event(server, pane, &error);
             }
@@ -902,13 +903,16 @@ fn client_event(
         return;
     }
     if name == "error" {
-        let mapped = server
+        let projection = server
             .clients
             .get(client)
             .and_then(|c| c.tsp.projection.as_ref())
-            .expect("projection checked")
-            .map_error(value);
-        match mapped {
+            .expect("projection checked");
+        if let Some(error) = projection.view_error(value) {
+            broker::event(server, pane, &error);
+            return;
+        }
+        match projection.map_error(value) {
             Ok(Some(error)) => broker::event(server, pane, &error),
             Ok(None) => {}
             Err(super::projection::ProjectionError::StatusBar) => {
