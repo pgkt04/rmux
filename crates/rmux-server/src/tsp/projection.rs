@@ -1259,6 +1259,22 @@ impl Projection {
         Some(routed)
     }
 
+    /// An error about a part of the program's view that the host skipped: CSS
+    /// in a program sheet (`sheet`) or a node with an unknown tag (`id`). The
+    /// host still draws the surface, so there is nothing to replay.
+    pub fn view_error(&self, event: &Value) -> Option<Value> {
+        let name = |key| event.get(key).and_then(Value::as_str);
+        let from_program = match (name("sheet"), name("id")) {
+            (Some(sheet), _) => sheet != BAR_SHEET,
+            (None, Some(id)) => !id.starts_with("rmux:"),
+            (None, None) => false,
+        };
+        if !from_program || event.get("s").is_some() {
+            return None;
+        }
+        self.route_event(event)
+    }
+
     pub fn map_error(&self, event: &Value) -> Result<Option<Value>, ProjectionError> {
         self.available()?;
         if !self.listening || event.get("sf").and_then(Value::as_str) != Some(&self.outer) {
@@ -1863,6 +1879,29 @@ mod tests {
             p.ack(first.sequence),
             Err(ProjectionError::DuplicateAck(19))
         );
+    }
+    #[test]
+    fn view_errors_are_only_the_programs_and_name_no_frame() {
+        let mut p = projection(2);
+        send(&mut p, &TspDocument::new("s"));
+        assert_eq!(
+            p.view_error(&json!({"ev":"error","sf":"outer","sheet":"omp","msg":"bad"})),
+            Some(json!({"ev":"error","sf":"s","sheet":"omp","msg":"bad"}))
+        );
+        assert_eq!(
+            p.view_error(&json!({"ev":"error","sf":"outer","id":"node","msg":"bad"})),
+            Some(json!({"ev":"error","sf":"s","id":"node","msg":"bad"}))
+        );
+        for event in [
+            json!({"ev":"error","sf":"outer","sheet":BAR_SHEET,"msg":"bad"}),
+            json!({"ev":"error","sf":"outer","id":BAR_ID,"msg":"bad"}),
+            json!({"ev":"error","sf":"outer","id":"rmux:prompt:1","msg":"bad"}),
+            json!({"ev":"error","sf":"outer","s":1,"op":0,"msg":"bad"}),
+            json!({"ev":"error","sf":"outer","msg":"bad"}),
+            json!({"ev":"error","sf":"other","sheet":"omp","msg":"bad"}),
+        ] {
+            assert_eq!(p.view_error(&event), None, "{event}");
+        }
     }
     #[test]
     fn accepted_indices_view_ops_and_replay_errors() {

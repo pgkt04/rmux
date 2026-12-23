@@ -2663,17 +2663,26 @@ fn parked_ids(terminal: &FakeTerminal) -> Vec<String> {
         .collect()
 }
 
-/// The `ack` sequences the program in `pane` received since its output was
-/// last taken.
-fn take_pane_acks(server: &mut Server, pane: PaneId) -> Vec<u64> {
+/// The events the program in `pane` received since its output was last taken.
+fn take_pane_events(server: &mut Server, pane: PaneId) -> Vec<Value> {
     let output = std::mem::take(&mut server.panes.get_mut(pane).unwrap().output);
     Framing::default()
         .feed(&output)
         .into_iter()
         .filter_map(|packet| match packet {
-            Packet::Message(b'e', body) if body["ev"] == "ack" => body["s"].as_u64(),
+            Packet::Message(b'e', body) => Some(body),
             _ => None,
         })
+        .collect()
+}
+
+/// The `ack` sequences the program in `pane` received since its output was
+/// last taken.
+fn take_pane_acks(server: &mut Server, pane: PaneId) -> Vec<u64> {
+    take_pane_events(server, pane)
+        .iter()
+        .filter(|event| event["ev"] == "ack")
+        .filter_map(|event| event["s"].as_u64())
         .collect()
 }
 
@@ -3877,6 +3886,43 @@ fn host_error_on_the_shown_window_rebuilds_it_and_keeps_the_parked_windows() {
     assert_eq!(verbs_since(&terminal, sent), vec!['f', 'f']);
     assert_eq!(frame_surfaces(&terminal, sent)[1], a_outer);
     assert_eq!(terminal.text("transcript"), "retained transcript");
+}
+
+/// Tern reports the CSS it skips in a program sheet, or an `el` tag it does
+/// not know, and still draws the surface. omp 19.8.11 ships such a sheet, and
+/// two reports used to turn the client's native view off.
+#[test]
+fn view_errors_go_to_the_program_and_keep_the_shown_and_parked_windows() {
+    let (mut server, mut terminal, panes, _) = omp_windows(parked_hello(4), 3);
+    let hidden = hidden_outers(&server, &terminal);
+    let shown = shown_outer(&server, &terminal);
+
+    let sent = terminal.packets.len();
+    for (outer, pane) in [(&shown, panes[2]), (&hidden[1], panes[1])] {
+        take_pane_events(&mut server, pane);
+        let mut errors = [
+            json!({"ev":"error","sf":outer,"sheet":"omp","msg":"105:2: unexpected fit-content"}),
+            json!({"ev":"error","sf":outer,"id":"transcript","msg":"unknown el tag x"}),
+        ];
+        for error in &errors {
+            terminal.send(&mut server, &apc(b'e', error));
+            terminal.pump(&mut server);
+            terminal.draw(&mut server);
+        }
+        for error in &mut errors {
+            error["sf"] = "program".into();
+        }
+        assert_eq!(take_pane_events(&mut server, pane), errors);
+    }
+    assert!(
+        verbs_since(&terminal, sent).is_empty(),
+        "nothing to the host: {:?}",
+        verbs_since(&terminal, sent)
+    );
+    assert_eq!(client_tsp(&server, &terminal), "v1");
+    assert_eq!(shown_outer(&server, &terminal), shown);
+    assert_eq!(hidden_outers(&server, &terminal), hidden);
+    assert_eq!(terminal.text("transcript"), "transcript 2");
 }
 
 /// `MSG_RESIZE` after the terminal changed to `sx`x`sy`, run through the
