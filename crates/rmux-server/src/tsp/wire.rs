@@ -382,19 +382,18 @@ pub fn parse(payload: &[u8]) -> Result<WireMessage, String> {
         body: payload[at..].to_vec(),
     })
 }
-fn unsafe_prefix(bytes: &[u8]) -> bool {
-    let Some(end) = bytes.iter().position(|b| *b == b';') else {
-        return false;
-    };
-    let segment = &bytes[..end];
-    let Some(eq) = segment.iter().position(|b| *b == b'=') else {
-        return false;
-    };
-    eq > 0
-        && segment[..eq]
+/// Whether `parse` would read the start of this chunk body as a parameter.
+pub(super) fn unsafe_prefix(bytes: &[u8]) -> bool {
+    let key = bytes
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        .count();
+    key > 0
+        && bytes.get(key) == Some(&b'=')
+        && bytes[key + 1..]
             .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
-        && segment[eq + 1..].iter().all(|b| (33..=126).contains(b))
+            .find(|b| **b == b';' || !(33..=126).contains(*b))
+            == Some(&b';')
 }
 #[cfg(test)]
 mod tests {
@@ -411,6 +410,28 @@ mod tests {
                 body.extend(p.body);
             }
             assert_eq!(body, m.body);
+        }
+    }
+    #[test]
+    fn unsafe_prefix_agrees_with_the_parser() {
+        let alphabet = b"a-=; \"\x80";
+        for len in 0..=6u32 {
+            for mut code in 0..alphabet.len().pow(len) {
+                let body: Vec<u8> = (0..len)
+                    .map(|_| {
+                        let byte = alphabet[code % alphabet.len()];
+                        code /= alphabet.len();
+                        byte
+                    })
+                    .collect();
+                let payload = [b"tsp;f;".as_slice(), &body].concat();
+                assert_eq!(
+                    unsafe_prefix(&body),
+                    !parse(&payload).unwrap().params.is_empty(),
+                    "{:?}",
+                    String::from_utf8_lossy(&body)
+                );
+            }
         }
     }
     #[test]

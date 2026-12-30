@@ -848,6 +848,14 @@ fn send_pending(
         .and_then(|c| c.tsp.slot(slot))
         .and_then(|p| p.take_piece())
     {
+        if !server
+            .clients
+            .get(id)
+            .and_then(|c| c.tty.as_ref())
+            .is_some_and(|tty| tty.admits_protocol(piece.body_len()))
+        {
+            break;
+        }
         let sequence = server
             .clients
             .get(id)

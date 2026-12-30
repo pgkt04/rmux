@@ -152,6 +152,17 @@ impl ProtocolQueue {
         }
     }
 
+    fn admits(&self, bytes: usize, control: bool) -> bool {
+        let (limit, transactions) = if control {
+            (MAX_PROTOCOL_BYTES + PROTOCOL_CONTROL_RESERVE, 1152)
+        } else {
+            (MAX_PROTOCOL_BYTES, 1024)
+        };
+        !self.closing
+            && self.transactions.len() < transactions
+            && bytes <= limit.saturating_sub(self.bytes)
+    }
+
     fn cancel(&mut self, token: Option<u64>) -> Vec<Da1Owner> {
         let mut cancelled = Vec::new();
         self.transactions.retain(|entry| {
@@ -173,16 +184,14 @@ impl ProtocolQueue {
 }
 
 impl Tty {
+    pub fn admits_protocol(&self, bytes: usize) -> bool {
+        self.protocol_out.admits(bytes, false)
+    }
+
     pub fn queue_protocol(&mut self, transaction: ProtocolTransaction) -> Result<(), QueueFull> {
-        let limit = MAX_PROTOCOL_BYTES
-            + if transaction.control {
-                PROTOCOL_CONTROL_RESERVE
-            } else {
-                0
-            };
-        if self.protocol_out.closing
-            || self.protocol_out.transactions.len() >= if transaction.control { 1152 } else { 1024 }
-            || transaction.remaining > limit.saturating_sub(self.protocol_out.bytes)
+        if !self
+            .protocol_out
+            .admits(transaction.remaining, transaction.control)
         {
             return Err(QueueFull);
         }

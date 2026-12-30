@@ -2,7 +2,7 @@
 use super::{
     blobs::TspBlobStore,
     document::TspDocument,
-    wire::{APC_LIMIT, JOINED_LIMIT, WireMessage},
+    wire::{APC_LIMIT, JOINED_LIMIT, WireMessage, unsafe_prefix},
 };
 use base64::Engine;
 use serde_json::{Value, json};
@@ -295,21 +295,29 @@ impl ReplayPiece {
         }
     }
 
+    pub fn body_len(&self) -> usize {
+        match self {
+            Self::Message { plan, index } => plan.messages[*index].body.len(),
+            Self::Blob(blob) => blob.bytes.len().div_ceil(3) * 4,
+        }
+    }
+
     /// Only chunk headers and ranges are prepared at admission. The shared JSON
     /// or decoded blob is read when the tty actually drains each APC.
     pub fn stream(self, apc: usize, token: &str) -> Result<EncodedStream, String> {
         let limit = apc.min(APC_LIMIT);
-        let (verb, params, bytes) = match &self {
+        let bytes = self.body_len();
+        let (verb, params) = match &self {
             Self::Message { plan, index } => {
                 let message = &plan.messages[*index];
-                (message.verb, message.params.clone(), message.body.len())
+                (message.verb, message.params.clone())
             }
             Self::Blob(blob) => {
                 let mut params = std::collections::BTreeMap::from([("id".into(), blob.id.clone())]);
                 if let Some(mime) = &blob.mime {
                     params.insert("mime".into(), mime.clone());
                 }
-                (b'b', params, blob.bytes.len().div_ceil(3) * 4)
+                (b'b', params)
             }
         };
         if bytes > JOINED_LIMIT {
@@ -434,21 +442,6 @@ pub fn stream_transaction(
         streams.push(stream);
     }
     Ok((exact, Box::new(streams.into_iter().flatten())))
-}
-
-fn unsafe_prefix(bytes: &[u8]) -> bool {
-    let Some(end) = bytes.iter().position(|b| *b == b';') else {
-        return false;
-    };
-    let segment = &bytes[..end];
-    let Some(eq) = segment.iter().position(|b| *b == b'=') else {
-        return false;
-    };
-    eq > 0
-        && segment[..eq]
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
-        && segment[eq + 1..].iter().all(|b| (33..=126).contains(b))
 }
 
 #[cfg(test)]

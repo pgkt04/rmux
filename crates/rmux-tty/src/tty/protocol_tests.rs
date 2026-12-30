@@ -84,6 +84,8 @@ fn queue_bound_streaming_and_control_reserve() {
     );
     let output = drain(&mut tty, 8192);
     assert_eq!(output.len(), count + PROTOCOL_CONTROL_RESERVE);
+    assert!(tty.admits_protocol(MAX_PROTOCOL_BYTES));
+    assert!(!tty.admits_protocol(MAX_PROTOCOL_BYTES + 1));
     assert!(output[..count].iter().all(|&byte| byte == b'x'));
     assert!(output[count..].iter().all(|&byte| byte == b'c'));
 }
