@@ -12,11 +12,11 @@ pub const DA1: &[u8] = b"\x1b[c";
 pub const PANE_DA1: &[u8] = b"\x1b[?1;2c";
 pub const BROKER_ENV: &str = "RMUX_TSP";
 pub const BROKER_FEATURE: &str = "rmux-reprobe";
-/// Viewer features the program is not told about. A name belongs here only
-/// when it stands for a protocol part the broker would have to implement
-/// itself and does not, never for document content: `flow` is a surface mode
-/// and `SurfaceStore::open` takes `inline` and `screen` only.
-pub const WITHHELD_FEATURES: &[&str] = &["flow"];
+pub const OVERLAY_FEATURE: &str = "rmux-overlay";
+/// Never pass these through. The broker cannot anchor general `flow` output
+/// among grid rows. Only it can offer its narrower screen overlay, even if a
+/// viewer names that feature itself.
+pub const WITHHELD_FEATURES: &[&str] = &["flow", OVERLAY_FEATURE];
 /// Kind and feature names come from a terminal: longer ones are ignored.
 pub const NAME_LIMIT: usize = 64;
 /// The distinct names one server remembers; later new names are ignored.
@@ -214,7 +214,12 @@ impl DisplayContract {
                 .iter()
                 .all(|h| h.v == 1 && h.credits > 0 && h.apc >= 64)
     }
-    pub fn intersect(viewers: &[&Hello], leader: usize, cols: u32) -> Option<Self> {
+    pub fn intersect(
+        viewers: &[&Hello],
+        leader: usize,
+        cols: u32,
+        status_below: bool,
+    ) -> Option<Self> {
         if !Self::accepts(viewers, leader) {
             return None;
         }
@@ -224,9 +229,14 @@ impl DisplayContract {
                 .iter()
                 .fold(set(first), |all, h| all.intersection(set(h)))
         };
+        let common = offered(|h| h.features);
+        let mut features = common.without(NameSet::WITHHELD);
+        if status_below && common.contains("flow") && common.contains("styles") {
+            features.insert(OVERLAY_FEATURE);
+        }
         Some(Self {
             kinds: offered(|h| h.kinds),
-            features: offered(|h| h.features).without(NameSet::WITHHELD),
+            features,
             apc: viewers.iter().map(|h| h.apc).min()?.min(65536),
             credits: viewers.iter().map(|h| h.credits).min()?.min(CREDIT_LIMIT),
             cols,
@@ -437,14 +447,14 @@ mod tests {
     #[test]
     fn capability_intersection_excludes_flow() {
         let mut h: Hello = serde_json::from_value(json!({"v":1,"kinds":["col","el"],"features":["flow","styles"],"credits":9,"apc":100000})).unwrap();
-        let contract = DisplayContract::intersect(&[&h], 0, 80).unwrap();
+        let contract = DisplayContract::intersect(&[&h], 0, 80, true).unwrap();
         assert_eq!(contract.credits, 8);
         assert_eq!(contract.apc, 65536);
         assert!(!contract.features.contains("flow"));
         assert!(contract.features.contains("styles"));
         assert_eq!(contract.kinds.names(), ["col", "el"]);
         h.credits = 0;
-        assert!(DisplayContract::intersect(&[&h], 0, 80).is_none());
+        assert!(DisplayContract::intersect(&[&h], 0, 80, true).is_none());
     }
     #[test]
     fn viewer_names_are_bounded() {

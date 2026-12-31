@@ -2,19 +2,21 @@
 use super::{
     broker::{Renderer, now_ms},
     client::{ClientTspState, RequestOwner, Slot},
-    projection::Projection,
+    projection::{Projection, ProjectionMode},
     surface::{SurfaceId, SurfaceMode},
-    wire::{APC_LIMIT, CREDIT_LIMIT, WireMessage},
+    wire::{APC_LIMIT, CREDIT_LIMIT, OVERLAY_FEATURE, WireMessage},
 };
 use crate::{
     client::ClientFlags,
     ids::{ArenaId, ClientId, PaneId},
     model::Server,
 };
+use rmux_emu::screen::ScreenMode;
 use rmux_tty::{
     keys::Da1Owner,
     tty::{ProtocolTransaction, QueueFull, Tty},
 };
+use std::io::Write;
 
 pub fn restore_grid(server: &mut Server, id: ClientId) {
     if let Some(c) = server.clients.get_mut(id) {
@@ -25,7 +27,7 @@ pub fn restore_grid(server: &mut Server, id: ClientId) {
         }
     }
 }
-/// DECSC right after an inline `o`, where Tern leaves the cursor: the row under
+/// DECSC right after an anchored `o`, where Tern leaves the cursor: the row under
 /// the surface's anchor.
 const SAVE_CURSOR: &[u8] = b"\x1b7";
 /// Tern keeps a closed inline surface's anchor row. Cell output may have moved
@@ -37,7 +39,7 @@ fn back_to_grid(tty: &Tty) -> Vec<u8> {
     bytes.extend(tty.alternate_screen(true));
     bytes
 }
-/// `x` for `projection`; an inline one also gives the cell view its screen
+/// `x` for `projection`; an anchored one also gives the cell view its screen
 /// back. A hidden one first leaves the alternate screen its grid is on, so the
 /// anchor row goes from the main screen; while another inline projection is
 /// live on the main screen (`main_live`) there is no grid to return to, so
@@ -56,20 +58,24 @@ fn close_bytes(projection: &Projection, tty: &Tty, main_live: bool) -> Vec<u8> {
     } else {
         Vec::new()
     };
+    if projection.is_overlay() {
+        // Also part of Tty::stop's teardown, which drops unsent cell bytes.
+        bytes.extend_from_slice(b"\x1b[?1016l\x1b[?1006l\x1b[?1000l\x1b[?1002l\x1b[?1003l");
+    }
     bytes.extend(close);
-    if projection.inline {
+    if projection.mode != ProjectionMode::Screen {
         bytes.extend(back_to_grid(tty));
     }
     bytes
 }
-/// An inline surface is live on the main screen: the shown inline projection
+/// An anchor is live on the main screen: the shown inline or overlay projection
 /// past its blob wait, or the inline one under a screen projection.
 fn main_live(tsp: &ClientTspState) -> bool {
     tsp.covered.is_some()
         || tsp
             .projection
             .as_ref()
-            .is_some_and(|p| p.inline && p.awaiting_blobs().is_none())
+            .is_some_and(|p| p.mode != ProjectionMode::Screen && p.awaiting_blobs().is_none())
 }
 /// What `Tty::stop` sends for the open projections: the screen first, then
 /// the inline surface under it (the grid is up after it), then the hidden
@@ -151,6 +157,9 @@ fn close_hidden_where(server: &mut Server, id: ClientId, closing: impl Fn(&Proje
 fn close_projections(server: &mut Server, id: ClientId, closing: Vec<Projection>) {
     if closing.is_empty() {
         return;
+    }
+    if let Some(overlay) = closing.iter().find(|p| p.is_overlay()) {
+        sync_overlay_pixels(server, overlay.pane);
     }
     // One still waiting for the host's blobs has queued nothing, not even its `o`.
     let (waiting, closing): (Vec<_>, Vec<_>) = closing
@@ -391,7 +400,7 @@ fn coverable(server: &Server, projection: &Projection, pane: PaneId) -> bool {
     let Some(handle) = super::client_runtime::outer_surface(&projection.outer) else {
         return false;
     };
-    projection.inline
+    projection.mode == ProjectionMode::Inline
         && projection.is_open()
         && projection.pane == pane
         && server
@@ -443,11 +452,22 @@ pub fn project_pending(server: &mut Server, id: ClientId) {
         .and_then(|p| p.tsp.as_ref())
         .filter(|s| matches!(s.renderer, Renderer::Native | Renderer::Detached))
         .and_then(|s| {
-            s.surfaces
-                .selected()
-                .map(|sf| (sf.id, sf.wire_id.clone(), sf.mode == SurfaceMode::Inline))
+            let sf = s.surfaces.selected()?;
+            let mode = match sf.mode {
+                SurfaceMode::Inline => ProjectionMode::Inline,
+                SurfaceMode::Screen
+                    if sf.open["role"] == "rmux.overlay"
+                        && s.contract
+                            .as_ref()
+                            .is_some_and(|c| c.features.contains(OVERLAY_FEATURE)) =>
+                {
+                    ProjectionMode::Overlay
+                }
+                SurfaceMode::Screen => ProjectionMode::Screen,
+            };
+            Some((sf.id, sf.wire_id.clone(), mode))
         });
-    let Some((handle, logical, inline)) = selected else {
+    let Some((handle, logical, mode)) = selected else {
         leave_shown(server, id, Some(pane));
         return;
     };
@@ -470,7 +490,7 @@ pub fn project_pending(server: &mut Server, id: ClientId) {
         .tsp
         .projection
         .as_ref()
-        .is_some_and(|p| shows(p, pane, &logical, handle));
+        .is_some_and(|p| p.mode == mode && shows(p, pane, &logical, handle));
     let reveal = c
         .tsp
         .hidden
@@ -484,12 +504,14 @@ pub fn project_pending(server: &mut Server, id: ClientId) {
         .covered
         .as_ref()
         .is_some_and(|p| shows(p, pane, &logical, handle) && coverable(server, p, pane));
-    let keep_covered = !inline
+    // A live inline owns the host's grid. An overlay needs that grid, so
+    // close the outer inline and replay the pane's retained one on return.
+    let keep_covered = mode == ProjectionMode::Screen
         && c.tsp
             .covered
             .as_ref()
             .is_some_and(|p| coverable(server, p, pane));
-    let cover = !inline
+    let cover = mode == ProjectionMode::Screen
         && c.tsp.covered.is_none()
         && c.tsp
             .projection
@@ -535,12 +557,91 @@ pub fn project_pending(server: &mut Server, id: ClientId) {
         } else if !(started && keep_covered && close_over_covered(server, id)) {
             close_shown(server, id);
         }
-        if !open_projection(server, id, pane, logical, handle, inline) {
+        if !open_projection(server, id, pane, logical, handle, mode) {
             return;
         }
     }
     send_pending(server, id, pane, handle, Slot::Shown);
+    if mode == ProjectionMode::Overlay {
+        sync_overlay(server, id, pane);
+    }
 }
+
+/// The tty reports device pixels, not necessarily the CSS pixels in `hello`.
+/// Use the latter only for a tty with no pixel size of its own.
+pub(super) fn cell_pixels(c: &crate::client::Client) -> Option<(u32, u32)> {
+    let (w, h) = c.tty.as_ref()?.pixel_size();
+    if w != 0 && h != 0 {
+        return Some((w, h));
+    }
+    let cell = c.tsp.hello()?.cell.as_ref()?;
+    let w = cell["w"].as_f64()?.round() as u32;
+    let h = cell["h"].as_f64()?.round() as u32;
+    (w != 0 && h != 0).then_some((w, h))
+}
+
+/// A new leader or a change in scale need not change the grid dimensions.
+fn sync_overlay_pixels(server: &mut Server, pane: PaneId) {
+    let Some(p) = server.panes.get_mut(pane) else {
+        return;
+    };
+    let Some(state) = p.tsp.as_mut() else { return };
+    let pixels = state
+        .leader
+        .and_then(|id| server.clients.get(id))
+        .filter(|c| {
+            c.tsp
+                .projection
+                .as_ref()
+                .is_some_and(|v| v.pane == pane && v.is_overlay() && v.is_open())
+        })
+        .and_then(cell_pixels);
+    if state.overlay_pixels != pixels {
+        state.overlay_pixels = pixels;
+        let (sx, sy) = (p.sx, p.sy);
+        let _ = crate::model::pane::pane_send_resize(server, pane, sx, sy);
+    }
+}
+
+/// Follow the program, not the session's `mouse` option. `update_mode` sets
+/// 1006 whenever tracking changes, so select pixel encoding after it.
+fn sync_overlay(server: &mut Server, id: ClientId, pane: PaneId) {
+    let Some(c) = server.clients.get_mut(id) else {
+        return;
+    };
+    if !c
+        .tsp
+        .projection
+        .as_ref()
+        .is_some_and(|v| v.is_overlay() && v.is_open())
+    {
+        return;
+    }
+    let Some(tty) = c.tty.as_mut() else { return };
+    let Some(p) = server.panes.get(pane) else {
+        return;
+    };
+    let reports = ScreenMode::ALL_MOUSE_MODES | ScreenMode::MOUSE_PIXELS;
+    // The grid is alive below the page, and would show its cursor there.
+    let mask = reports | ScreenMode::CURSOR;
+    let mut mouse = p.base.mode & reports;
+    if !mouse.intersects(ScreenMode::ALL_MOUSE_MODES) {
+        mouse.remove(ScreenMode::MOUSE_PIXELS);
+    }
+    if tty.mode() & mask != mouse {
+        if tty.mode().contains(ScreenMode::MOUSE_PIXELS) {
+            tty.puts(b"\x1b[?1016l\x1b[?1006h");
+        }
+        tty.update_mode(&mut server.tparm, (tty.mode() & !mask) | mouse, None);
+        if mouse.contains(ScreenMode::MOUSE_PIXELS) {
+            tty.puts(b"\x1b[?1016h");
+        }
+    }
+    if p.tsp.as_ref().is_some_and(|s| s.leader == Some(id)) {
+        sync_overlay_pixels(server, pane);
+    }
+}
+
 /// A new outer surface for `handle`, sent from the next `send_pending`. A host
 /// with a terminal-wide blob store first says which of the surface's blobs it
 /// has, so the replay leaves them out.
@@ -550,8 +651,9 @@ fn open_projection(
     pane: PaneId,
     logical: String,
     handle: SurfaceId,
-    inline: bool,
+    mode: ProjectionMode,
 ) -> bool {
+    let inline = mode == ProjectionMode::Inline;
     let state = server.panes.get(pane).and_then(|p| p.tsp.as_ref());
     let hello = state.map(|s| s.program_hello.clone()).unwrap_or_default();
     let in_layer = state
@@ -618,7 +720,7 @@ fn open_projection(
         }
     }
     let mut projection = Projection::new(pane, logical, outer, generation, credits);
-    projection.inline = inline;
+    projection.mode = mode;
     projection.bar_in_layer = in_layer;
     c.tsp.projection = Some(projection);
     if let Some(token) = awaiting {
@@ -864,19 +966,24 @@ fn send_pending(
             .unwrap_or(0);
         let token = format!("{sequence}-{}", piece.token());
         let opening = piece.is_open();
-        let leave_alternate = opening
-            && server
-                .clients
-                .get(id)
-                .and_then(|c| c.tsp.slot(slot))
-                .is_some_and(|p| p.inline);
+        let anchor = if opening {
+            server.clients.get(id).and_then(|c| {
+                let mode = c.tsp.slot(slot)?.mode;
+                (mode != ProjectionMode::Screen).then_some((c.tty.as_ref()?, mode))
+            })
+        } else {
+            None
+        };
         let transaction = match piece.stream(limit, &token) {
             Ok((bytes, chunks)) => {
-                match server.clients.get(id).and_then(|c| c.tty.as_ref()) {
-                    // An inline surface on the alternate screen is an error. The
-                    // saved cursor marks the row under the anchor for the close.
-                    Some(tty) if leave_alternate => {
-                        let leave = tty.alternate_screen(false);
+                match anchor {
+                    // Anchors need the main screen. Save the row below for close.
+                    Some((tty, mode)) => {
+                        let mut leave = tty.alternate_screen(false);
+                        if mode == ProjectionMode::Overlay {
+                            // Scroll the old main screen into history before anchoring.
+                            write!(leave, "\x1b[r\x1b[{}S\x1b[H", tty.size().1).unwrap();
+                        }
                         let size = leave.len() + bytes + SAVE_CURSOR.len();
                         let chunks = std::iter::once(leave)
                             .chain(chunks)
@@ -898,7 +1005,7 @@ fn send_pending(
         let queued = server.clients.get_mut(id).and_then(|c| {
             let tty = c.tty.as_mut()?;
             if opening {
-                let mode = tty.mode() & !rmux_emu::screen::ScreenMode::ALL_MOUSE_MODES;
+                let mode = tty.mode() & !(ScreenMode::ALL_MOUSE_MODES | ScreenMode::MOUSE_PIXELS);
                 tty.update_mode(&mut server.tparm, mode, None);
             }
             let queued = tty.queue_protocol(transaction);

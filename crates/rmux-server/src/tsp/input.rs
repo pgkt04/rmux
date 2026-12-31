@@ -240,6 +240,84 @@ pub fn defer_cell_ui(
     super::contract::recompute(server);
     true
 }
+/// The generation and coordinate space a real tty mouse report belongs to.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct OverlayTarget {
+    generation: u64,
+    pub pixels: bool,
+}
+
+pub(crate) fn overlay_target(c: &crate::client::Client) -> Option<OverlayTarget> {
+    let v = c.tsp.projection.as_ref().filter(|v| v.is_overlay())?;
+    let mode = c.tty.as_ref()?.mode();
+    Some(OverlayTarget {
+        generation: v.generation,
+        pixels: mode.contains(rmux_emu::screen::ScreenMode::MOUSE_PIXELS),
+    })
+}
+
+/// Consume only actual tty reports, never the status bar's synthetic clicks.
+/// A stale report must not reach either a new pane or its mouse bindings.
+pub(crate) fn overlay_mouse(
+    server: &mut Server,
+    id: ClientId,
+    target: Option<OverlayTarget>,
+    mouse: &rmux_util::key::MouseEvent,
+    raw: &[u8],
+) -> bool {
+    use crate::{client::ClientFlags, model::PaneFlags};
+    use rmux_emu::screen::ScreenMode;
+    let Some(c) = server.clients.get(id) else {
+        return true;
+    };
+    let Some(OverlayTarget { pixels, .. }) = target else {
+        return overlay_target(c).is_some();
+    };
+    if target != overlay_target(c)
+        || c.flags.contains(ClientFlags::READONLY)
+        || c.prompt.is_some()
+        || c.tsp.transition_pane.is_some()
+        || !matches!(mouse.sgr_type, b'M' | b'm')
+    {
+        return true;
+    }
+    let v = c.tsp.projection.as_ref().expect("overlay checked");
+    let pane = v.pane;
+    let Some(p) = server.panes.get(pane) else {
+        return true;
+    };
+    if !v.is_open()
+        || input_pane(server, id) != Some(pane)
+        || p.fd.is_none()
+        || p.flags.contains(PaneFlags::INPUTOFF)
+        || !p.modes.is_empty()
+        || p.prompt.is_some()
+        || server
+            .windows
+            .get(p.window)
+            .is_some_and(|w| w.menu_active || w.menu.is_some())
+        || !p.base.mode.intersects(ScreenMode::ALL_MOUSE_MODES)
+        || p.base.mode.contains(ScreenMode::MOUSE_PIXELS) != pixels
+    {
+        return true;
+    }
+    // The native strip owns everything below the pane. Cells have already
+    // been rebased by the decoder; pixels are still in the host's units.
+    let over_pane = if pixels {
+        let origin = u32::from(c.tsp.hello().and_then(|h| h.term.as_deref()) != Some("tern"));
+        super::project::cell_pixels(c).is_none_or(|(w, h)| {
+            mouse.x.saturating_sub(origin) < p.sx.saturating_mul(w)
+                && mouse.y.saturating_sub(origin) < p.sy.saturating_mul(h)
+        })
+    } else {
+        mouse.x < p.sx && mouse.y < p.sy
+    };
+    if over_pane {
+        let _ = crate::model::pane::pane_input_bytes(server, pane, Some(id), raw);
+    }
+    true
+}
+
 pub fn native_client(server: &Server, id: ClientId) -> bool {
     server.clients.get(id).is_some_and(|c| {
         c.tsp.transition_pane.is_some()

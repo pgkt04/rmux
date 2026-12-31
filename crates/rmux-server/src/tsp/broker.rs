@@ -44,6 +44,8 @@ pub struct PaneTspState {
     pub renderer: Renderer,
     pub contract: Option<DisplayContract>,
     pub leader: Option<ClientId>,
+    /// Device pixels per cell of the viewer driving a native overlay.
+    pub overlay_pixels: Option<(u32, u32)>,
     pub switch: Option<SwitchState>,
     pub surfaces: SurfaceStore,
     pub blobs: TspBlobStore,
@@ -79,6 +81,7 @@ impl Default for PaneTspState {
             renderer: Renderer::Ansi,
             contract: None,
             leader: None,
+            overlay_pixels: None,
             switch: None,
             surfaces: SurfaceStore::new(),
             blobs: TspBlobStore::new(),

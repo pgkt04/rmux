@@ -66,7 +66,7 @@ fn field(buf: &[u8], acc: &mut u32, terminators: &[u8], size: &mut usize) -> Fie
 
 /// `tty_keys_mouse`. A valid event copies the previous terminal state into
 /// `lx`/`ly`/`lb` and then updates `last`; discards leave it unchanged.
-pub fn mouse(buf: &[u8], last: &mut MouseLast) -> MouseResult {
+pub fn mouse(buf: &[u8], last: &mut MouseLast, pixels: bool) -> MouseResult {
     let len = buf.len();
     let (mut x, mut y, mut b, mut sgr_b) = (0u32, 0u32, 0u32, 0u32);
     let mut sgr_type = b' ';
@@ -118,11 +118,13 @@ pub fn mouse(buf: &[u8], last: &mut MouseLast) -> MouseResult {
                 Field::End(c) => ch = c,
             }
         }
-        if x < 1 || y < 1 {
-            return MouseResult::Discard(size);
+        if !pixels {
+            if x < 1 || y < 1 {
+                return MouseResult::Discard(size);
+            }
+            x -= 1;
+            y -= 1;
         }
-        x -= 1;
-        y -= 1;
         b = sgr_b;
         sgr_type = ch;
         if sgr_type == b'm' {
@@ -146,8 +148,11 @@ pub fn mouse(buf: &[u8], last: &mut MouseLast) -> MouseResult {
         sgr_type,
         sgr_b,
     };
-    last.x = x;
-    last.y = y;
-    last.b = b;
+    // Pixel reports bypass the cell mouse bindings and their drag history.
+    if !pixels {
+        last.x = x;
+        last.y = y;
+        last.b = b;
+    }
     MouseResult::Complete(size, m)
 }

@@ -567,6 +567,7 @@ impl InputCtx {
                 1004 => sw.mode_toggle(ScreenMode::FOCUSON, set),
                 1005 => sw.mode_toggle(ScreenMode::MOUSE_UTF8, set),
                 1006 => sw.mode_toggle(ScreenMode::MOUSE_SGR, set),
+                1016 => sw.mode_toggle(ScreenMode::MOUSE_PIXELS, set),
                 47 | 1047 | 1049 => {
                     let cursor = self.params.get(i, 0, -1) == 1049;
                     let changed = if set {

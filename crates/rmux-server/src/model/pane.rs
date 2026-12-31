@@ -679,13 +679,18 @@ pub fn pane_send_resize(server: &Server, id: PaneId, sx: u32, sy: u32) -> Result
         return Ok(());
     };
     let w = server.windows.get(p.window).ok_or(ModelError::StaleId)?;
+    let (xpixel, ypixel) = p
+        .tsp
+        .as_ref()
+        .and_then(|s| s.overlay_pixels)
+        .unwrap_or((w.xpixel, w.ypixel));
     rmux_sys::pty::set_winsize(
         fd.as_fd(),
         rmux_sys::pty::Winsize {
             cols: sx as u16,
             rows: sy as u16,
-            xpixel: w.xpixel.wrapping_mul(sx as u16 as u32) as u16,
-            ypixel: w.ypixel.wrapping_mul(sy as u16 as u32) as u16,
+            xpixel: xpixel.wrapping_mul(sx as u16 as u32) as u16,
+            ypixel: ypixel.wrapping_mul(sy as u16 as u32) as u16,
         },
     )
     .map_err(|e| ModelError::Sys(e.to_string()))

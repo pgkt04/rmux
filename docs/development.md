@@ -380,9 +380,28 @@ not relit, and the relit hue can differ from the grid's. The broker-owned sheet
 is sent before the matching frame and replaced when styles change, including
 after a blocked send. Without those capabilities, text and fitting remain
 host-styled.
-Opening a native projection clears cell mouse reporting
+Opening an inline or ordinary screen projection clears cell mouse reporting
 before the surface open, letting Tern scroll locally without a resize. Cell UI
 restores its own mouse modes; stray native wheel reports do not enter copy mode.
+
+When every native viewer offers `flow` and `styles` and has the status line
+at the bottom or off, rmux offers `rmux-overlay`. A program can then open a
+`screen` surface with `role:"rmux.overlay"` to put a page over the live mouse
+grid. Without the offer this is an ordinary screen surface. With it, rmux
+leaves the outer alternate screen, scrolls the old main screen into history,
+and opens a `flow` surface at row one, column one. The program sizes its page
+to the pane rows from the top; rmux puts the native strip at the bottom of
+`layer`, without reserving any dock space. A covered inline document survives
+in the pane and is replayed on return: the host cannot keep its inline open
+and give the grid the mouse at the same time.
+
+While this overlay is shown the outer tty follows the program's tracking
+(1000, 1002 or 1003), with SGR (1006) and optional pixel coordinates (1016).
+Mouse reports over the pane go to the program without running pane bindings
+or entering copy mode. Coordinates stay in the original cells or device
+pixels, including Tern's zeroes; the pane pty uses the active viewer's pixel
+size per cell. The status strip still uses its own click actions. Closing,
+switching away or detaching drops the anchor and turns tracking off.
 Surface visibility is reported to the program, not used as projection eligibility:
 an offscreen surface stays open so its next visible event can still be routed.
 For broker-aware programs, UI entry first requests a complete ANSI paint;
@@ -572,8 +591,9 @@ without building one. Frames apply without cloning their ops.
 The broker passes through what it does not need to understand. A program is
 offered the kinds and features every viewer of its pane offers, whatever their
 names, less `WITHHELD_FEATURES`: features that stand for a protocol part the
-broker would have to implement itself (`flow`, a surface mode it does not
-take). A node's kind is checked against the pane's contract only, `text` and
+broker would have to implement itself. General `flow` output among live grid
+rows is not supported; `rmux-overlay` is negotiated by rmux, never passed
+through. A node's kind is checked against the pane's contract only, `text` and
 `splice` edit the `text` of any node, and a viewer event of any name on the
 shown surface goes to the program, except from a read-only client, for a node
 the document lacks, `edit`/`undo`/`send` the program's hello does not list,

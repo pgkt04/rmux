@@ -296,6 +296,7 @@ impl Sim {
             ypixel: self.size.3,
             has_input_requests: self.requests,
             tsp_input: false,
+            pixel_mouse: false,
         };
         let buf = std::mem::take(&mut self.buf);
         let step = self.dec.next(&buf, &ctx);

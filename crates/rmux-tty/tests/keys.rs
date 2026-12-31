@@ -29,6 +29,7 @@ fn ctx() -> KeyDecodeContext {
         ypixel: 0,
         has_input_requests: false,
         tsp_input: false,
+        pixel_mouse: false,
     }
 }
 
@@ -844,6 +845,7 @@ fn random_input_never_panics() {
             ypixel: rng.below(20) as u32,
             has_input_requests: rng.below(2) == 0,
             tsp_input: rng.below(2) == 0,
+            pixel_mouse: false,
         };
         let mut steps = 0;
         while !buf.is_empty() {

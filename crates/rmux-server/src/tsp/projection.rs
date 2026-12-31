@@ -157,6 +157,14 @@ impl PendingOp {
     }
 }
 
+/// Only the projection can be an overlay. The pane keeps a screen surface.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ProjectionMode {
+    Inline,
+    Screen,
+    Overlay,
+}
+
 #[derive(Debug)]
 pub struct Projection {
     pub pane: PaneId,
@@ -165,9 +173,7 @@ pub struct Projection {
     pub generation: u64,
     pub drawn_revision: u64,
     pub failed: bool,
-    /// The outer surface is `inline`, on the client's main screen, as the
-    /// program's own surface; otherwise `screen`.
-    pub inline: bool,
+    pub(super) mode: ProjectionMode,
     /// The host keeps the surface but shows the grid (`["suspend"]` sent);
     /// nothing else goes to it until `reveal`.
     hidden: bool,
@@ -237,7 +243,7 @@ impl Projection {
             generation,
             drawn_revision: 0,
             failed: false,
-            inline: false,
+            mode: ProjectionMode::Screen,
             hidden: false,
             visibility_dirty: false,
             credits,
@@ -271,6 +277,10 @@ impl Projection {
             late_blobs: Vec::new(),
             awaiting_blobs: None,
         }
+    }
+
+    pub(crate) fn is_overlay(&self) -> bool {
+        self.mode == ProjectionMode::Overlay
     }
 
     pub fn is_open(&self) -> bool {
@@ -312,7 +322,7 @@ impl Projection {
     }
 
     pub(crate) fn set_bar_css(&mut self, mut css: String) -> bool {
-        if self.bar_in_layer {
+        if self.bar_in_layer || self.is_overlay() {
             css.push_str(LAYER_BAR_CSS);
         }
         if self.bar_css == css {
@@ -796,6 +806,7 @@ impl Projection {
             self.bar.as_ref(),
             true,
             self.bar_in_layer.then_some(true),
+            self.is_overlay(),
             document,
         );
         for pending in &self.pending {
@@ -839,7 +850,11 @@ impl Projection {
         replay::set_open_metadata_and_mode(
             &mut plan.messages,
             open,
-            if self.inline { "inline" } else { "screen" },
+            match self.mode {
+                ProjectionMode::Inline => "inline",
+                ProjectionMode::Screen => "screen",
+                ProjectionMode::Overlay => "flow",
+            },
         );
         if self.opened {
             plan.messages.retain(|message| message.verb != b'o');
@@ -934,6 +949,7 @@ impl Projection {
             self.bar.as_ref(),
             self.bar_dirty,
             self.bar_in_layer.then_some(self.bar_space_dirty),
+            self.mode == ProjectionMode::Overlay,
             document,
         );
         frame.focus_status(self.bar.as_ref(), had_prompt, document.focus.as_deref());
@@ -1467,9 +1483,11 @@ impl<'a> OuterOps<'a> {
         bar: Option<&Value>,
         replace: bool,
         replace_space: Option<bool>,
+        overlay: bool,
         document: &TspDocument,
     ) {
-        let region = if replace_space.is_some() {
+        // The overlay leaves the status rows free itself. No dock spacer.
+        let region = if replace_space.is_some() || overlay {
             "layer"
         } else {
             "dock"
@@ -1540,7 +1558,7 @@ impl<'a> OuterOps<'a> {
                 if present {
                     self.push_bar(json!(["del", BAR_ID]));
                 }
-                let before = if region == "layer" {
+                let before = if replace_space.is_some() {
                     document.first_child(region)
                 } else {
                     None
@@ -3231,7 +3249,9 @@ mod tests {
             "v":1, "term":term, "features":if styles { vec!["styles","dock"] } else { vec!["dock"] },
             "kinds":["el","status","seg","col","input"]
         })).unwrap();
-        p.inline = inline;
+        if inline {
+            p.mode = ProjectionMode::Inline;
+        }
         p.bar_styles = styles;
         p.bar_in_layer = super::super::status_bar::in_layer(&host, inline, &json!({"role":role}));
         p.set_bar_css(BAR_CSS.to_owned());

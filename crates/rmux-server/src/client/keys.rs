@@ -725,7 +725,12 @@ fn key_out(server: &mut Server, id: ClientId, ec: Option<ClientId>, attached: bo
 
 /// `server_client_key_callback` (`server-client.c:1303-1589`). Owns the
 /// event; `item` is the queue item running the callback.
-pub fn key_callback(server: &mut Server, item: QueueItemId, mut ev: KeyEvent) {
+fn key_callback(
+    server: &mut Server,
+    item: QueueItemId,
+    mut ev: KeyEvent,
+    overlay: Option<crate::tsp::input::OverlayTarget>,
+) {
     let ec = ev.client;
     let id = match ec.or_else(|| server.queue.items.get(item).and_then(|i| i.client)) {
         Some(id) => id,
@@ -759,6 +764,12 @@ pub fn key_callback(server: &mut Server, item: QueueItemId, mut ev: KeyEvent) {
 
     // Check for mouse keys (server-client.c:1344-1366).
     ev.target.valid = false;
+    if key.0 == SpecialKey::MOUSE
+        && let Some(raw) = ev.paste.as_deref()
+        && crate::tsp::input::overlay_mouse(server, id, overlay, &ev.mouse, raw)
+    {
+        return key_out(server, id, ec, true, key);
+    }
     if key.0 == SpecialKey::MOUSE
         && rmux_util::key::MouseButtonBits(ev.mouse.b).is_wheel()
         && crate::tsp::broker::native_client(server, id)
@@ -1157,30 +1168,40 @@ fn handle_key0_inner(
     if let Some(after) = after {
         ev.client = Some(id);
         lifecycle::retain(server, id).ok()?;
-        let queued = key_callback_batch(server, ev, reservation.take())
+        let queued = key_callback_batch(server, id, ev, reservation.take())
             .and_then(|batch| queue::insert_after(server, after, batch).ok());
         if queued.is_none() {
             let _ = lifecycle::release(server, id);
         }
         return queued;
     }
-    let batch = key_callback_batch(server, ev, reservation.take())?;
+    let batch = key_callback_batch(server, id, ev, reservation.take())?;
     queue::append(server, Some(id), batch).ok()
 }
 
 /// `cmdq_get_callback(server_client_key_callback, event)`.
 fn key_callback_batch(
     server: &mut Server,
+    id: ClientId,
     ev: KeyEvent,
     reservation: Option<InputReservation>,
 ) -> Option<QueueBatch> {
+    // A queued window switch may replace the overlay before this report runs.
+    let overlay = if ev.key.0 == SpecialKey::MOUSE && ev.paste.is_some() {
+        server
+            .clients
+            .get(id)
+            .and_then(crate::tsp::input::overlay_target)
+    } else {
+        None
+    };
     server
         .queue
         .get_callback(
             "server_client_key_callback",
             queue::callback_for::<Server>(move |server, item| {
                 release_key_input(server, reservation);
-                key_callback(server, item, ev);
+                key_callback(server, item, ev, overlay);
                 let clients: Vec<_> = server.client_order.iter().copied().collect();
                 for client in clients {
                     crate::server::event_loop::schedule_deferred(

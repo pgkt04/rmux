@@ -244,6 +244,7 @@ fn decode_context(server: &Server, id: ClientId) -> Option<KeyDecodeContext> {
         xpixel,
         ypixel,
         has_input_requests: !c.input_requests.is_empty(),
+        pixel_mouse: crate::tsp::input::overlay_target(c).is_some_and(|v| v.pixels),
         tsp_input: tty.stopping()
             || matches!(
                 c.tsp.capability,

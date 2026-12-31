@@ -160,7 +160,7 @@ fn has_contract_for_viewers(
 ) -> bool {
     contract_hellos(server, pane, p, state, ids)
         .0
-        .is_some_and(|(hellos, leader)| DisplayContract::accepts(&hellos, leader))
+        .is_some_and(|v| DisplayContract::accepts(&v.hellos, v.leader))
 }
 
 fn display_contract_for_viewers(
@@ -172,19 +172,25 @@ fn display_contract_for_viewers(
 ) -> (Option<DisplayContract>, Option<ClientId>) {
     let (hellos, leader) = contract_hellos(server, pane, p, state, ids);
     let contract =
-        hellos.and_then(|(hellos, index)| DisplayContract::intersect(&hellos, index, p.sx));
+        hellos.and_then(|v| DisplayContract::intersect(&v.hellos, v.leader, p.sx, v.status_below));
     (contract, leader)
 }
 
-/// The hellos of the viewers that would show the pane natively and the
-/// leader's index among them; `None` when the pane needs the grid.
+struct ContractViewers<'a> {
+    hellos: Vec<&'a Hello>,
+    leader: usize,
+    status_below: bool,
+}
+
+/// The viewers that would show the pane natively and the leader's index
+/// among them; `None` when the pane needs the grid.
 fn contract_hellos<'a>(
     server: &'a Server,
     pane: PaneId,
     p: &Pane,
     state: &PaneTspState,
     ids: &[ClientId],
-) -> (Option<(Vec<&'a Hello>, usize)>, Option<ClientId>) {
+) -> (Option<ContractViewers<'a>>, Option<ClientId>) {
     let eligible: Vec<_> = ids
         .iter()
         .copied()
@@ -234,7 +240,17 @@ fn contract_hellos<'a>(
         .filter_map(|id| server.clients.get(*id)?.tsp.hello())
         .collect();
     let index = eligible.iter().position(|id| Some(*id) == leader).unwrap();
-    (Some((hellos, index)), leader)
+    let status_below = eligible
+        .iter()
+        .all(|id| crate::ui::status::status_at_line(server, *id) != 0);
+    (
+        Some(ContractViewers {
+            hellos,
+            leader: index,
+            status_below,
+        }),
+        leader,
+    )
 }
 
 /// The writable client with the newest input: the one in use.

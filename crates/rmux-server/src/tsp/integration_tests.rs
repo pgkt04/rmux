@@ -8,6 +8,7 @@ use crate::{
     server::pane_runtime,
 };
 use mio::{Events, Interest, Poll, Token, unix::SourceFd};
+use rmux_emu::screen::ScreenMode;
 use rmux_sys::pty::{LaunchOptions, PreparedLaunch, Winsize};
 use rmux_tty::tty::{Tty, TtyHostInfo, TtyOptions};
 use rmux_util::bytes::ByteString;
@@ -537,6 +538,20 @@ impl FakeTerminal {
                                 "an inline surface opened on the alternate screen"
                             ),
                             Some("screen") => {}
+                            Some("flow") => {
+                                assert!(!self.alternate());
+                                let screen = &self.grid.panes.get(self.grid_pane).unwrap().base;
+                                assert_eq!((screen.cx, screen.cy), (0, 0));
+                                assert_eq!(self.row(0), "");
+                                // A visible marker for the row the host anchors and
+                                // leaves behind after `x`. The cursor goes below.
+                                pane_runtime::pane_parse_buffer(
+                                    &mut self.grid,
+                                    self.grid_pane,
+                                    b"anchor\r\n",
+                                )
+                                .unwrap();
+                            }
                             mode => panic!("outer surface mode {mode:?}"),
                         }
                         if over_inline {
@@ -698,6 +713,11 @@ impl FakeTerminal {
         .unwrap()
         .trim_end()
         .to_owned()
+    }
+
+    fn mouse_mode(&self) -> ScreenMode {
+        self.grid.panes.get(self.grid_pane).unwrap().base.mode
+            & (ScreenMode::ALL_MOUSE_MODES | ScreenMode::MOUSE_SGR | ScreenMode::MOUSE_PIXELS)
     }
 
     fn alternate(&self) -> bool {
@@ -1490,9 +1510,16 @@ fn native_bar_seg(terminal: &mut FakeTerminal, prefix: &str) -> Value {
         .unwrap()
         .iter()
         .find(|seg| {
-            seg["p"]["text"]
-                .as_str()
-                .is_some_and(|text| text.starts_with(prefix))
+            if let Some(text) = seg["p"]["text"].as_str() {
+                return text.starts_with(prefix);
+            }
+            let label: String = seg["c"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|run| run["p"]["text"].as_str())
+                .collect();
+            label.trim_start().starts_with(prefix)
         })
         .unwrap_or_else(|| panic!("no bar segment {prefix}"))
         .clone()
@@ -1545,21 +1572,8 @@ fn tern_layer_status_accepts_prompt_edits_and_window_clicks() {
     native_keys(&mut server, &mut terminal, b"\r");
     assert_eq!(server.windows.get(window).unwrap().name, b"renamed");
     let layer = node_mut(terminal.tree.as_mut().unwrap(), "layer").unwrap();
-    let strip = node_mut(layer, "rmux:bar:0").unwrap();
-    let seg = strip["c"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|seg| {
-            let label: String = seg["c"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|run| run["p"]["text"].as_str())
-                .collect();
-            label.trim_start().starts_with("1:logs")
-        })
-        .expect("clickable logs window in layer status strip");
+    assert!(node_mut(layer, "rmux:bar:0").is_some());
+    let seg = native_bar_seg(&mut terminal, "1:logs");
     assert_eq!(seg["p"]["actions"]["click"], "status");
     let seg_id = seg["id"].clone();
     native_action(&mut server, &terminal, &seg_id, "status");
@@ -4265,6 +4279,281 @@ fn native_prefix_rename_submit_cancel_and_command_keep_transcript() {
     assert_eq!(server.panes.get(pane).unwrap().base.title, b"command-title");
     assert_eq!(terminal.tree.as_ref().unwrap()["id"], original_surface);
     assert_eq!(terminal.text("transcript"), "retained transcript");
+}
+
+fn overlay_hello() -> Value {
+    let mut hello = tern_hello();
+    hello["kinds"] = json!(["col", "text", "editor", "el", "input", "status", "seg"]);
+    hello
+}
+
+const PIXEL_MOUSE: ScreenMode =
+    ScreenMode(ScreenMode::MOUSE_ALL.0 | ScreenMode::MOUSE_SGR.0 | ScreenMode::MOUSE_PIXELS.0);
+
+fn open_overlay(server: &mut Server, pane: PaneId, terminal: &mut FakeTerminal) {
+    let mut bytes = b"\x1b[?1003h\x1b[?1006h\x1b[?1016h".to_vec();
+    bytes.extend(apc(
+        b'o',
+        &json!({"id":"map","mode":"screen","role":"rmux.overlay"}),
+    ));
+    bytes.extend(apc(
+        b'f',
+        &json!({"sf":"map","s":1,"ops":[["add","layer","map",null,{"id":"layer","k":"col","c":[{"id":"point","k":"text","p":{"text":"here"}}]}]]}),
+    ));
+    pane_runtime::pane_parse_buffer(server, pane, &bytes).unwrap();
+    native_keys(server, terminal, b"");
+    assert_eq!(terminal.text("point"), "here");
+}
+
+#[test]
+fn overlay_offer_needs_every_viewer_and_row_one() {
+    for (features, top, off, offered) in [
+        (json!(["flow", "styles"]), false, false, true),
+        (json!(["flow", "styles"]), true, true, true),
+        (json!(["flow", "styles"]), true, false, false),
+        (json!(["flow"]), false, false, false),
+        (json!(["styles", "rmux-overlay"]), false, false, false),
+    ] {
+        let (mut server, pane, session) = model();
+        let options = server.sessions.get(session).unwrap().options;
+        server
+            .options
+            .set_number_value(options, b"status-position", i64::from(!top));
+        server
+            .options
+            .set_number_value(options, b"status", i64::from(!off));
+        crate::ui::status::status_update_cache(&mut server, session);
+        let mut terminal =
+            FakeTerminal::attach_with_hello(&mut server, Some(session), true, overlay_hello());
+        let mut other = overlay_hello();
+        other["features"] = features;
+        let _viewer = FakeTerminal::attach_with_hello(&mut server, Some(session), true, other);
+        pane_runtime::pane_parse_buffer(
+            &mut server,
+            pane,
+            &apc(b'q', &json!({"q":"hello","v":[1],"app":"map"})),
+        )
+        .unwrap();
+        let output = std::mem::take(&mut server.panes.get_mut(pane).unwrap().output);
+        let hello = Framing::default()
+            .feed(&output)
+            .into_iter()
+            .find_map(|packet| match packet {
+                Packet::Message(b'r', body) if body["r"] == "hello" => Some(body),
+                _ => None,
+            })
+            .unwrap();
+        let features = hello["features"].as_array().unwrap();
+        assert!(!features.iter().any(|f| f == "flow"));
+        assert_eq!(features.iter().any(|f| f == "rmux-overlay"), offered);
+        open_overlay(&mut server, pane, &mut terminal);
+        let open = &terminal
+            .packets
+            .iter()
+            .find(|(verb, _)| *verb == b'o')
+            .unwrap()
+            .1;
+        assert_eq!(open["mode"], if offered { "flow" } else { "screen" });
+        assert_eq!(terminal.alternate(), !offered);
+        assert_eq!(
+            terminal.mouse_mode(),
+            if offered {
+                PIXEL_MOUSE
+            } else {
+                ScreenMode::default()
+            }
+        );
+        pane_runtime::pane_parse_buffer(
+            &mut server,
+            pane,
+            &apc(b'x', &json!({"id":"map","keep":false})),
+        )
+        .unwrap();
+        terminal.pump(&mut server);
+        assert!(terminal.tree.is_none() && terminal.alternate());
+        assert_eq!(terminal.mouse_mode(), ScreenMode::default());
+    }
+}
+
+#[test]
+fn overlay_preserves_history_and_the_inline_under_it() {
+    let (mut server, pane, mut terminal) = stock_native_with_hello(overlay_hello());
+    pane_runtime::pane_parse_buffer(&mut server, pane, b"\x1b[?1002h\x1b[?1006h\x1b[?1016h")
+        .unwrap();
+    native_keys(&mut server, &mut terminal, b"");
+    assert_eq!(terminal.mouse_mode(), ScreenMode::default());
+    terminal.receive(
+        Packet::Cells(b"\x1b[24;1Hprevious".to_vec()),
+        &mut Vec::new(),
+    );
+    open_overlay(&mut server, pane, &mut terminal);
+    let grid = &terminal
+        .grid
+        .panes
+        .get(terminal.grid_pane)
+        .unwrap()
+        .base
+        .grid;
+    assert!((0..grid.hsize()).any(|y| grid.get_cell(0, y).data.data[0] == b'p'));
+    assert_eq!(terminal.row(0), "anchor");
+    assert_eq!(terminal.mouse_mode(), PIXEL_MOUSE);
+    let layer = node_mut(terminal.tree.as_mut().unwrap(), "layer").unwrap();
+    assert!(node_mut(layer, "rmux:bar").is_some());
+    let mut bytes = apc(
+        b'f',
+        &json!({"sf":"map","s":2,"ops":[["set","point",{"text":"there"}]]}),
+    );
+    bytes.extend(apc(
+        b'f',
+        &json!({"sf":"program","s":2,"ops":[["set","transcript",{"text":"underneath"}]]}),
+    ));
+    pane_runtime::pane_parse_buffer(&mut server, pane, &bytes).unwrap();
+    native_keys(&mut server, &mut terminal, b"");
+    assert_eq!(terminal.text("point"), "there");
+    assert_eq!(terminal.row(0), "anchor");
+    pane_runtime::pane_parse_buffer(
+        &mut server,
+        pane,
+        &apc(b'x', &json!({"id":"map","keep":false})),
+    )
+    .unwrap();
+    native_keys(&mut server, &mut terminal, b"");
+    assert_eq!(terminal.text("transcript"), "underneath");
+    assert_eq!(terminal.row(0), "");
+    assert_eq!(terminal.mouse_mode(), ScreenMode::default());
+    open_page_over_transcript(&mut server, pane, &mut terminal);
+    assert_eq!(terminal.mouse_mode(), ScreenMode::default());
+}
+
+#[test]
+fn overlay_tracks_modes_and_sends_exact_reports_only_to_a_writable_pane() {
+    for term in ["tern", "rsttyd"] {
+        let mut hello = overlay_hello();
+        hello["term"] = term.into();
+        let (mut server, pane, mut terminal) = stock_native_with_hello(hello);
+        let (master, slave, _) = rmux_sys::pty::openpty().unwrap();
+        server.panes.get_mut(pane).unwrap().fd = Some(master);
+        let id = terminal.client;
+        server
+            .clients
+            .get_mut(id)
+            .unwrap()
+            .tty
+            .as_mut()
+            .unwrap()
+            .set_size(80, 25, 14, 30);
+        let send = |server: &mut Server, terminal: &FakeTerminal, bytes: &[u8]| {
+            server.panes.get_mut(pane).unwrap().output.clear();
+            terminal.send(server, bytes);
+            crate::cmd::queue::next(server, Some(id));
+            assert!(server.panes.get(pane).unwrap().modes.is_empty());
+            std::mem::take(&mut server.panes.get_mut(pane).unwrap().output)
+        };
+        assert!(send(&mut server, &terminal, b"\x1b[<64;5;6M").is_empty());
+        open_overlay(&mut server, pane, &mut terminal);
+        assert_eq!(terminal.mouse_mode(), PIXEL_MOUSE);
+        let size = rmux_sys::pty::get_winsize(slave.as_fd()).unwrap();
+        assert_eq!((size.xpixel, size.ypixel), (1120, 720));
+        let reports =
+            b"\x1b[<64;947;0M\x1b[<0;0;380M\x1b[<32;798;527M\x1b[<0;798;527m\x1b[<35;800;530M";
+        assert_eq!(send(&mut server, &terminal, reports), reports);
+        let edge = if term == "tern" { 719 } else { 720 };
+        let last = format!("\x1b[<65;1;{edge}M");
+        assert_eq!(
+            send(&mut server, &terminal, last.as_bytes()),
+            last.as_bytes()
+        );
+        assert!(
+            send(
+                &mut server,
+                &terminal,
+                format!("\x1b[<65;1;{}M", edge + 1).as_bytes()
+            )
+            .is_empty()
+        );
+        pane_runtime::pane_parse_buffer(&mut server, pane, b"\x1b[?1016l\x1b[?1002h").unwrap();
+        native_keys(&mut server, &mut terminal, b"");
+        assert_eq!(
+            terminal.mouse_mode(),
+            ScreenMode::MOUSE_BUTTON | ScreenMode::MOUSE_SGR
+        );
+        let cells = b"\x1b[<64;79;23M\x1b[<32;2;1M\x1b[<0;2;1m";
+        assert_eq!(send(&mut server, &terminal, cells), cells);
+        assert!(send(&mut server, &terminal, b"\x1b[<64;10;25M").is_empty());
+        pane_runtime::pane_parse_buffer(&mut server, pane, b"\x1b[?1000h").unwrap();
+        native_keys(&mut server, &mut terminal, b"");
+        assert_eq!(
+            terminal.mouse_mode(),
+            ScreenMode::MOUSE_STANDARD | ScreenMode::MOUSE_SGR
+        );
+        pane_runtime::pane_parse_buffer(&mut server, pane, b"\x1b[?1003h\x1b[?1016h").unwrap();
+        native_keys(&mut server, &mut terminal, b"");
+        // Queue input against one generation, then replace the surface before
+        // the callback runs. Even reuse of the wire id cannot retarget it.
+        terminal.send(&mut server, reports);
+        open_overlay(&mut server, pane, &mut terminal);
+        let bytes = std::mem::take(&mut server.panes.get_mut(pane).unwrap().output);
+        assert!(!bytes_contain(&bytes, b"\x1b[<"));
+        server
+            .clients
+            .get_mut(id)
+            .unwrap()
+            .flags
+            .insert(ClientFlags::READONLY);
+        assert!(send(&mut server, &terminal, reports).is_empty());
+        pane_runtime::pane_parse_buffer(&mut server, pane, b"\x1b[?1003l").unwrap();
+        native_keys(&mut server, &mut terminal, b"");
+        assert_eq!(terminal.mouse_mode(), ScreenMode::default());
+    }
+}
+
+#[test]
+fn overlay_bar_switch_closes_and_return_reopens_then_detach_cleans_up() {
+    let (mut server, pane, mut terminal) = stock_native_with_hello(overlay_hello());
+    let other = new_window(&mut server, &mut terminal, 1);
+    let window = server.panes.get(other).unwrap().window;
+    server.windows.get_mut(window).unwrap().name = b"logs".to_vec();
+    switch_window(&mut server, &mut terminal, b"\x020");
+    let cursor = |terminal: &FakeTerminal| {
+        let grid = terminal.grid.panes.get(terminal.grid_pane).unwrap();
+        grid.base.mode.contains(ScreenMode::CURSOR)
+    };
+    open_overlay(&mut server, pane, &mut terminal);
+    assert!(!cursor(&terminal));
+    let seg = native_bar_seg(&mut terminal, "1:logs");
+    native_action(&mut server, &terminal, &seg["id"], "status");
+    native_keys(&mut server, &mut terminal, b"");
+    assert!(terminal.tree.is_none() && terminal.alternate());
+    assert_eq!(terminal.mouse_mode(), ScreenMode::default());
+    crate::client::tick::reset_state(&mut server, terminal.client);
+    terminal.pump(&mut server);
+    assert!(cursor(&terminal));
+    switch_window(&mut server, &mut terminal, b"\x020");
+    assert_eq!(terminal.text("point"), "here");
+    assert_eq!(terminal.mouse_mode(), PIXEL_MOUSE);
+    terminal.detach(&mut server);
+    terminal.pump(&mut server);
+    assert!(terminal.tree.is_none() && terminal.alternate());
+    assert_eq!(terminal.mouse_mode(), ScreenMode::default());
+}
+
+#[test]
+fn stopping_under_an_overlay_leaves_no_anchor_or_mouse_capture() {
+    let (mut server, pane, mut terminal) = stock_native_with_hello(overlay_hello());
+    open_overlay(&mut server, pane, &mut terminal);
+    assert_eq!(terminal.row(0), "anchor");
+    server
+        .clients
+        .get_mut(terminal.client)
+        .unwrap()
+        .tty
+        .as_mut()
+        .unwrap()
+        .stop(&mut server.tparm, &TtyOptions::default());
+    terminal.pump(&mut server);
+    assert!(terminal.tree.is_none() && !terminal.alternate());
+    assert_eq!(terminal.mouse_mode(), ScreenMode::default());
+    assert_eq!(terminal.row(0), "");
 }
 
 #[test]

@@ -94,6 +94,8 @@ pub struct KeyDecodeContext {
     /// rmux TSP extension: the terminal answered the TSP hello or a probe
     /// is pending, so `ESC _tsp;` input is a protocol message.
     pub tsp_input: bool,
+    /// Native overlay reports use device pixels, including zero on Tern.
+    pub pixel_mouse: bool,
 }
 
 /// One decoded key (G00 `DecodedKey`): the key, the mouse fields for
@@ -667,7 +669,7 @@ impl TtyKeyDecoder {
             Partial => return self.partial(buf, ctx, false),
             NoMatch => {}
         }
-        match mouse::mouse(buf, &mut self.mouse_last) {
+        match mouse::mouse(buf, &mut self.mouse_last, ctx.pixel_mouse) {
             mouse::MouseResult::Complete(size, m) => {
                 return self.complete_key(buf, MOUSE, size, Some(m));
             }

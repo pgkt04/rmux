@@ -113,7 +113,8 @@ pub fn refresh(server: &mut Server, id: ClientId) -> bool {
     };
     c.tsp.bar_segs = segs;
     c.tsp.projection.as_mut().is_some_and(|p| {
-        p.bar_styles = styles;
+        // Position an overlay's strip even on a host without styled runs.
+        p.bar_styles = styles || p.is_overlay();
         let changed = p.set_bar_css(css);
         p.set_bar(node) || changed || p.bar_pending()
     })

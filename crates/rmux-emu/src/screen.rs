@@ -141,6 +141,8 @@ impl ScreenMode {
     pub const KEYS_EXTENDED_2: Self = Self(262144);
     pub const THEME_UPDATES: Self = Self(524288);
     pub const SYNC: Self = Self(1048576);
+    /// SGR pixel coordinates for the broker's native overlay only.
+    pub const MOUSE_PIXELS: Self = Self(2097152);
     pub const ALL_MODES: Self = Self(16777215);
     pub const ALL_MOUSE_MODES: Self = Self(4192);
     pub const MOTION_MOUSE_MODES: Self = Self(4160);
